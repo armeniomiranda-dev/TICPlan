@@ -7,7 +7,7 @@
     const numerosCais = SimulacaoPlanta.cais.map(c => c.id);
     const caisPorId = new Map(SimulacaoPlanta.cais.map(c => [c.id, c]));
     const CHAVE_CONFIG = 'apptic.simulacao.zonamento.v1';
-    const nomesModo = { Livre: 'livre (qualquer cais)', Regiao: 'por região', Permanencia: 'por tempo de permanência' };
+    const nomesModo = { Livre: 'livre (qualquer cais)', Regiao: 'por região', Permanencia: 'por tempo de permanência', Atrasos: 'curta / média / longa com atrasos' };
     const paleta = ['#06b6d4', '#ec4899', '#84cc16', '#f97316', '#8b5cf6', '#14b8a6', '#f43f5e', '#0ea5e9'];
     const canvas = el('sim-canvas');
     const ctx = canvas.getContext('2d');
@@ -23,6 +23,7 @@
     let versaoPlaneamento = 0;
     let temporizadorPlaneamento = null;
     let assinaturaPainel = '';
+    let assinaturaPainelPublico = '';
     let filas = new Map();
     let filasDe = null;
     let indicadoresDe = null;
@@ -31,7 +32,8 @@
 
     /** Zonamento (modo e tipologias dos cais): fica guardado neste browser, nunca na base de dados. */
     function carregarConfig() {
-        const omissao = { modo: 'Regiao', esquemas: SimulacaoPlaneador.esquemasPorOmissao(ordemSaida) };
+        const atrasosOmissao = { intensidade: 'media', entrada: 3, saida: 3, embarque: 3, semente: 1 };
+        const omissao = { modo: 'Regiao', esquemas: SimulacaoPlaneador.esquemasPorOmissao(ordemSaida), atrasos: atrasosOmissao };
         try {
             const guardado = JSON.parse(globalThis.localStorage?.getItem(CHAVE_CONFIG) ?? 'null');
             const esquemaValido = e => Array.isArray(e?.categorias) && e.categorias.length > 0 && e.cais && typeof e.cais === 'object';
@@ -39,7 +41,8 @@
                 // Mantém os esquemas guardados válidos; os que faltam (ex.: o modo Livre, acrescentado depois) vêm da predefinição.
                 const esquemas = Object.fromEntries(Object.entries(omissao.esquemas)
                     .map(([m, e]) => [m, esquemaValido(guardado.esquemas?.[m]) ? guardado.esquemas[m] : e]));
-                if (esquemaValido(esquemas[guardado.modo])) return { modo: guardado.modo, esquemas };
+                const atrasos = { ...atrasosOmissao, ...(guardado.atrasos && typeof guardado.atrasos === 'object' ? guardado.atrasos : {}) };
+                if (esquemaValido(esquemas[guardado.modo])) return { modo: guardado.modo, esquemas, atrasos };
             }
         } catch { /* configuração ilegível: usa a predefinida */ }
         return omissao;
@@ -54,7 +57,21 @@
     const cor = id => categoria(id)?.cor ?? '#64748b';
     const rotulo = id => categoria(id)?.nome ?? 'Não atribuída';
     const caisDe = id => SimulacaoPlaneador.caisDaCategoria(esquema(), id);
-    const minutosDe = v => (v.FimSegundos - v.InicioSegundos) / 60;
+    /** Permanência prevista (horário publicado), mesmo quando o modo com atrasos alterou as horas simuladas. */
+    const minutosDe = v => ((v.Previsto?.fim ?? v.FimSegundos) - (v.Previsto?.inicio ?? v.InicioSegundos)) / 60;
+    const modoAtrasos = () => config.modo === 'Atrasos';
+    /** A partir de quantos minutos um atraso conta como atraso (no painel e nos totais); abaixo disso está "a horas". */
+    const LIMIAR_ATRASO = 3;
+
+    /** Volta às horas do horário publicado (ao sair do modo com atrasos ou antes de um plano normal). */
+    function restaurarHorarios() {
+        for (const v of viagens) {
+            if (!v.simulado) continue;
+            v.InicioSegundos = v.Previsto.inicio;
+            v.FimSegundos = v.Previsto.fim;
+            v.simulado = null;
+        }
+    }
 
     /**
      * Zona simulada num modo de zonamento: a escolhida à mão nesse modo ou, sem escolha, a automática
@@ -163,6 +180,8 @@
         clearTimeout(temporizadorPlaneamento);
         invalidarComparacao();
         const versao = ++versaoPlaneamento;
+        if (modoAtrasos()) return planearAtrasos(versao);
+        restaurarHorarios();
         const candidatas = viagens
             .filter(v => categoria(zonaDe(v)) && v.FimSegundos > v.InicioSegundos)
             .map(v => ({
@@ -217,6 +236,190 @@
         }
     }
 
+    /**
+     * Modo com atrasos: gera um atraso à chegada para cada viagem e pede ao OR-Tools as horas reais de entrada e
+     * saída e o cais (entrada e saída únicas, embarque mínimo para recuperar atraso). Quem já entrou à hora simulada
+     * fica com o cais e a hora de entrada; quem já saiu também fica com a hora de saída.
+     */
+    async function planearAtrasos(versao) {
+        const a = config.atrasos;
+        const atrasos = SimulacaoPlaneador.gerarAtrasos(viagens, a.intensidade, a.semente);
+        const anteriores = alocacoes;
+        const candidatas = [];
+        for (const v of viagens) {
+            if (!categoria(zonaDe(v)) || v.Previsto.fim <= v.Previsto.inicio) continue;
+            const chegada = Math.floor(v.Previsto.inicio / 60);
+            const partida = Math.max(chegada + 1, Math.ceil(v.Previsto.fim / 60));
+            const cais = anteriores.get(v.Id) ?? null;
+            const entrou = v.simulado && cais != null && tempo > 0 && v.InicioSegundos <= tempo;
+            const saiu = entrou && v.FimSegundos <= tempo;
+            const caisFixo = entrou ? (v.caisAtracado ?? cais) : null;
+            const chegadaFixa = entrou ? Math.floor(v.InicioSegundos / 60) : null;
+            candidatas.push({
+                AutocarroId: v.Id,
+                Categoria: zonaDe(v),
+                EtaMinutos: chegada + (atrasos.get(v.Id) ?? 0),
+                ChegadaPrevistaMinutos: chegada,
+                PartidaPrevistaMinutos: partida,
+                Parte: v.Parte !== false,
+                PermanenciaMinimaMinutos: Math.max(0, Number(a.embarque) || 0),
+                CaisFixo: caisFixo,
+                ChegadaFixaMinutos: chegadaFixa,
+                PartidaFixaMinutos: saiu ? Math.max(chegadaFixa + 1, Math.ceil(v.FimSegundos / 60)) : null,
+                CaisAnterior: cais
+            });
+        }
+
+        if (candidatas.length === 0) {
+            restaurarHorarios();
+            alocacoes = new Map();
+            el('sim-plan').disabled = !viagens.length;
+            esconderAlertaLotacao();
+            el('sim-status').textContent = `${viagens.length} circulações · nenhuma com zona para planear.`;
+            atualizar();
+            return null;
+        }
+
+        el('sim-plan').disabled = true;
+        el('sim-status').textContent = `A otimizar horas e cais com atrasos simulados (${candidatas.length} autocarros)...`;
+        try {
+            const corpo = SimulacaoPlaneador.pedidoAtrasos(esquema(), candidatas, ordemSaida,
+                Math.max(0, Number(a.entrada) || 0), Math.max(0, Number(a.saida) || 0));
+            const plano = await pedidoTerminal('planear-atrasos', 'POST', corpo);
+            if (versao !== versaoPlaneamento) return null;
+
+            restaurarHorarios();
+            const porId = new Map(viagens.map(v => [v.Id, v]));
+            const pedidos = new Map(candidatas.map(c => [c.AutocarroId, c]));
+            const mapa = new Map();
+            for (const h of plano.Horarios ?? []) {
+                const v = porId.get(h.AutocarroId);
+                const c = pedidos.get(h.AutocarroId);
+                if (!v || !c) continue;
+                mapa.set(v.Id, h.Cais ?? null);
+                v.InicioSegundos = h.ChegadaMinutos * 60;
+                v.FimSegundos = h.PartidaMinutos * 60;
+                v.simulado = {
+                    eta: c.EtaMinutos * 60,
+                    atrasoChegada: c.EtaMinutos - c.ChegadaPrevistaMinutos,
+                    espera: h.EsperaEntradaMinutos,
+                    atrasoPartida: h.AtrasoPartidaMinutos
+                };
+            }
+            alocacoes = mapa;
+
+            const simuladas = viagens.filter(v => v.simulado);
+            const atrasadasChegada = simuladas.filter(v => v.simulado.atrasoChegada >= LIMIAR_ATRASO);
+            const atrasadasPartida = simuladas.filter(v => v.Parte !== false && v.simulado.atrasoPartida >= LIMIAR_ATRASO);
+            const maximo = Math.max(0, ...simuladas.map(v => v.simulado.atrasoPartida));
+            const media = lista => lista.length ? Math.round(lista.reduce((s, x) => s + x, 0) / lista.length) : 0;
+            el('sim-atrasos-resumo').textContent =
+                `Atraso ≥ ${LIMIAR_ATRASO} min: ${atrasadasChegada.length} chegadas (média ${media(atrasadasChegada.map(v => v.simulado.atrasoChegada))} min) · ` +
+                `${atrasadasPartida.length} partidas (média ${media(atrasadasPartida.map(v => v.simulado.atrasoPartida))} min, máx. ${maximo} min)`;
+
+            const semCais = viagens.filter(v => (plano.SemCais ?? []).includes(v.Id));
+            el('sim-status').textContent =
+                `Plano Otimização (${nomesModo[config.modo]}): ${candidatas.length - semCais.length} com cais, ${semCais.length} sem cais · ` +
+                `${simuladas.filter(v => v.simulado.atrasoChegada >= LIMIAR_ATRASO && v.simulado.atrasoPartida < LIMIAR_ATRASO && v.Parte !== false).length} atrasos recuperados no embarque` +
+                (plano.Otimo ? ' (ótimo).' : ' (melhor solução encontrada no limite de tempo).');
+            if (semCais.length)
+                mostrarAlertaLotacao(`${semCais.length} sem cais no plano: ${semCais.map(v => `${v.ViagemId} (${hora(v.InicioSegundos)})`).join(', ')}`);
+            else
+                esconderAlertaLotacao();
+            adicionarEvento(`[Otimização] Plano com atrasos: ${candidatas.length - semCais.length}/${candidatas.length} com cais · ` +
+                `${atrasadasPartida.length} partidas atrasadas.`);
+            criarLista();
+            assinaturaPainelPublico = '';
+            atualizar();
+            return plano;
+        } catch (erro) {
+            if (versao !== versaoPlaneamento) return null;
+            restaurarHorarios();
+            alocacoes = SimulacaoPlaneador.alocar(viagens.map(v => ({ ...v, zona: zonaDe(v) })), esquema(), ordemSaida);
+            el('sim-status').textContent = 'Plano provisório pela regra do primeiro cais livre, sem atrasos (Otimização indisponível).';
+            mostrarAlertaLotacao(`Otimização indisponível: ${erro.message}`);
+            adicionarEvento(`[Otimização] Falha no planeamento com atrasos: ${erro.message}`, true);
+            atualizar();
+            return null;
+        } finally {
+            if (versao === versaoPlaneamento) el('sim-plan').disabled = false;
+        }
+    }
+
+    /**
+     * Painel de informação ao público (modo com atrasos): próximas partidas e chegadas à hora simulada,
+     * com o cais e o estado (à hora, atrasado, em embarque, partiu). Só redesenha quando muda o minuto ou o plano.
+     */
+    function renderPainelPublico() {
+        const painel = el('sim-painel-publico');
+        painel.hidden = !modoAtrasos();
+        if (painel.hidden) return;
+        const minuto = Math.floor(tempo / 60);
+        const assinatura = `${minuto}|${versaoPlaneamento}|${alocacoes.size}`;
+        if (assinatura === assinaturaPainelPublico) return;
+        assinaturaPainelPublico = assinatura;
+
+        const hm = s => hora(s).slice(0, 5);
+        el('sim-painel-relogio').textContent = hm(tempo);
+        const simuladas = viagens.filter(v => v.simulado && alocacoes.has(v.Id));
+        const caisTexto = v => alocacoes.get(v.Id) ?? '—';
+        const linha = (celulas, passou) => {
+            const tr = document.createElement('tr');
+            if (passou) tr.className = 'passou';
+            for (const [valor, classe] of celulas) tr.append(texto('td', valor, classe));
+            return tr;
+        };
+
+        const partidas = simuladas
+            .filter(v => v.Parte !== false && v.FimSegundos > tempo - 5 * 60)
+            .sort((x, y) => x.Previsto.fim - y.Previsto.fim || x.Id.localeCompare(y.Id))
+            .slice(0, 12)
+            .map(v => {
+                const s = v.simulado;
+                const semCais = alocacoes.get(v.Id) == null;
+                let estado;
+                if (v.FimSegundos <= tempo) estado = [`Partiu ${hm(v.FimSegundos)}`, 'estado-fim'];
+                else if (v.InicioSegundos <= tempo) estado = s.atrasoPartida >= LIMIAR_ATRASO ? [`Embarque · sai ${hm(v.FimSegundos)}`, 'estado-embarque'] : ['Embarque', 'estado-embarque'];
+                else if (semCais) estado = ['Cais a confirmar', 'estado-aviso'];
+                else if (s.atrasoPartida >= LIMIAR_ATRASO) estado = [`Atrasado · ${hm(v.FimSegundos)} (+${s.atrasoPartida})`, 'estado-atraso'];
+                else estado = ['A horas', 'estado-ok'];
+                return linha([[hm(v.Previsto.fim), 'hora'], [v.Destino || v.Linha || '—'], [v.Operador], [String(caisTexto(v)), 'cais'], estado],
+                    v.FimSegundos <= tempo);
+            });
+
+        const chegadas = simuladas
+            .filter(v => v.Chega !== false && v.InicioSegundos > tempo - 10 * 60)
+            .sort((x, y) => x.Previsto.inicio - y.Previsto.inicio || x.Id.localeCompare(y.Id))
+            .slice(0, 12)
+            .map(v => {
+                const s = v.simulado;
+                const atraso = Math.round((v.InicioSegundos - v.Previsto.inicio) / 60);
+                let estado;
+                if (v.InicioSegundos <= tempo) estado = [`Chegou ${hm(v.InicioSegundos)}`, 'estado-fim'];
+                else if (atraso >= LIMIAR_ATRASO) estado = [`Atrasado · ${hm(v.InicioSegundos)} (+${atraso})`, s.espera > 0 ? 'estado-aviso' : 'estado-atraso'];
+                else if (atraso < 0) estado = [`Antecipado · ${hm(v.InicioSegundos)}`, 'estado-ok'];
+                else estado = ['A horas', 'estado-ok'];
+                return linha([[hm(v.Previsto.inicio), 'hora'], [v.Origem || v.Linha || '—'], [v.Operador], [String(caisTexto(v)), 'cais'], estado],
+                    v.InicioSegundos <= tempo);
+            });
+
+        const vazio = mensagem => {
+            const tr = document.createElement('tr');
+            const td = texto('td', mensagem, 'estado-fim');
+            td.setAttribute('colspan', '5');
+            tr.append(td);
+            return tr;
+        };
+        el('sim-painel-partidas').replaceChildren(...(partidas.length ? partidas : [vazio('Sem mais partidas previstas.')]));
+        el('sim-painel-chegadas').replaceChildren(...(chegadas.length ? chegadas : [vazio('Sem mais chegadas previstas.')]));
+
+        const proximas = simuladas.filter(v => v.Parte !== false && v.FimSegundos > tempo && v.simulado.atrasoPartida >= LIMIAR_ATRASO)
+            .sort((x, y) => x.Previsto.fim - y.Previsto.fim).slice(0, 4);
+        el('sim-painel-rodape').textContent = proximas.length
+            ? `Informação: ${proximas.map(v => `${v.Operador} ${hm(v.Previsto.fim)} para ${v.Destino || v.Linha || '—'} parte com ${v.simulado.atrasoPartida} min de atraso`).join(' · ')}. Pedimos desculpa pelo incómodo.`
+            : 'Informação: todas as próximas partidas estão a horas.';
+    }
+
     function opcao(valor, rotuloOpcao) {
         const option = document.createElement('option');
         option.value = valor;
@@ -244,11 +447,19 @@
             if (!v.ForaDoPlano)
                 artigo.append(texto('small', `${v.Linha || 'Linha não indicada'} · ${v.Origem || 'Origem não indicada'} → ${v.Destino || 'Destino não indicado'}`));
 
-            let horario = `${hora(v.InicioSegundos)} – ${hora(v.FimSegundos)}`;
+            let horario = `${hora(v.Previsto.inicio)} – ${hora(v.Previsto.fim)}`;
             if (v.PermanenciaEstimada) horario += ' · permanência estimada';
-            if (v.FimSegundos <= v.InicioSegundos) horario += ' · sem duração para simular';
+            if (v.Previsto.fim <= v.Previsto.inicio) horario += ' · sem duração para simular';
             else horario += ` · ${Math.round(minutosDe(v))} min`;
             artigo.append(texto('small', horario));
+            if (v.simulado) {
+                const s = v.simulado;
+                const partes = [`Simulado ${hora(v.InicioSegundos).slice(0, 5)} – ${hora(v.FimSegundos).slice(0, 5)}`];
+                if (s.atrasoChegada) partes.push(`chega ${s.atrasoChegada > 0 ? '+' : ''}${s.atrasoChegada} min`);
+                if (s.espera) partes.push(`espera ${s.espera} min à entrada`);
+                if (v.Parte !== false) partes.push(s.atrasoPartida ? `parte +${s.atrasoPartida} min` : 'parte à hora');
+                artigo.append(texto('small', partes.join(' · '), s.atrasoPartida ? 'sim-trip-atraso' : ''));
+            }
             artigo.append(texto('small', v.ForaDoPlano ? 'Carro fora do plano (despacho)' : `Categoria: ${v.Categoria || 'não indicada'}`));
 
             const label = texto('label', 'Zona simulada');
@@ -256,7 +467,7 @@
             select.setAttribute('aria-label', `Zona simulada para ${v.ViagemId}`);
             for (const id of ['', ...esquema().categorias.map(c => c.id)]) select.append(opcao(id, rotulo(id)));
             select.value = zonaDe(v);
-            select.disabled = v.FimSegundos <= v.InicioSegundos;
+            select.disabled = v.Previsto.fim <= v.Previsto.inicio;
             select.addEventListener('change', () => { v.manual[config.modo] = select.value; v.caisAtracado = null; agendarPlaneamento(); });
             label.append(select);
             artigo.append(label);
@@ -463,7 +674,7 @@
     /** Planeia (de raiz) e avalia um cenário da comparação; uma falha do servidor fica no resultado. */
     async function avaliarCenario(cenario) {
         const passagens = viagens.map(v => ({
-            id: v.Id, inicio: v.InicioSegundos, fim: v.FimSegundos,
+            id: v.Id, inicio: v.Previsto.inicio, fim: v.Previsto.fim,
             zona: cenario.id === 'Livre' ? 'Livre' : zonaNoModo(v, cenario.id)
         }));
         const filasCenario = comCais => SimulacaoPlanta.filas(comCais.map(p => ({ id: p.id, cais: caisPorId.get(p.cais), inicio: p.inicio, fim: p.fim })));
@@ -588,6 +799,7 @@
 
         pintarMapa(ocupados);
         renderPainelCais(ocupados);
+        renderPainelPublico();
         renderIndicadores();
 
         if (caisSelecionado !== null) {
@@ -695,7 +907,10 @@
             const dados = await resposta.json();
             if (pedido !== carregamento) return;
 
-            viagens = dados.map(v => ({ ...v, manual: {}, caisAtracado: null }));
+            viagens = dados.map(v => ({
+                ...v, manual: {}, caisAtracado: null, simulado: null,
+                Previsto: { inicio: v.InicioSegundos, fim: v.FimSegundos }
+            }));
             criarLista();
             ['sim-play', 'sim-reset', 'sim-time', 'sim-bulk-apply', 'sim-plan'].forEach(id => { el(id).disabled = false; });
 
@@ -738,7 +953,8 @@
         const extra = {
             Id: `extra-${id}`, ViagemId: id, Operador: 'Fora do plano', Linha: null, Origem: null, Destino: null,
             InicioSegundos: chegada, FimSegundos: partida, PermanenciaEstimada: false, Categoria: null,
-            ForaDoPlano: true, manual: automatica ? {} : { [config.modo]: zona }, caisAtracado: null
+            ForaDoPlano: true, manual: automatica ? {} : { [config.modo]: zona }, caisAtracado: null,
+            Chega: true, Parte: true, simulado: null, Previsto: { inicio: chegada, fim: partida }
         };
         viagens.push(extra);
         criarLista();
@@ -780,6 +996,8 @@
             return;
         }
         v.FimSegundos = Math.max(v.InicioSegundos + 60, Math.floor(tempo));
+        // Fora do modo com atrasos a partida passa a ser a do horário; no modo com atrasos fica travada ao replanear.
+        if (!v.simulado) v.Previsto.fim = v.FimSegundos;
         v.caisAtracado = null;
         adicionarEvento(`[Operação] ${v.ViagemId} partiu às ${hora(v.FimSegundos)}; cais libertado.`);
         criarLista();
@@ -917,9 +1135,43 @@
         el('sim-config-titulo').textContent = `Gerir categorias e tipologias dos cais · zonamento ${nomesModo[config.modo]}`;
     }
 
+    /** Controlos dos atrasos simulados: só aparecem no modo com atrasos. */
+    function renderControlosAtrasos() {
+        el('sim-atrasos-controlos').hidden = !modoAtrasos();
+        el('sim-atrasos-intensidade').value = config.atrasos.intensidade;
+        el('sim-atrasos-entrada').value = String(config.atrasos.entrada);
+        el('sim-atrasos-saida').value = String(config.atrasos.saida);
+        el('sim-atrasos-embarque').value = String(config.atrasos.embarque);
+        if (!modoAtrasos()) el('sim-atrasos-resumo').textContent = '';
+        assinaturaPainelPublico = '';
+    }
+
+    /** Muda um parâmetro dos atrasos: guarda e volta a planear (as viagens já no terminal ficam como estão). */
+    function aplicarAtrasos(alterar) {
+        alterar(config.atrasos);
+        guardarConfig();
+        renderControlosAtrasos();
+        if (viagens.length) agendarPlaneamento();
+    }
+
+    const inteiroEntre = (valor, maximo) => Math.min(maximo, Math.max(0, Math.round(Number(valor) || 0)));
+    el('sim-atrasos-intensidade').addEventListener('change', () =>
+        aplicarAtrasos(a => { a.intensidade = el('sim-atrasos-intensidade').value; }));
+    el('sim-atrasos-entrada').addEventListener('change', () =>
+        aplicarAtrasos(a => { a.entrada = inteiroEntre(el('sim-atrasos-entrada').value, 20); }));
+    el('sim-atrasos-saida').addEventListener('change', () =>
+        aplicarAtrasos(a => { a.saida = inteiroEntre(el('sim-atrasos-saida').value, 20); }));
+    el('sim-atrasos-embarque').addEventListener('change', () =>
+        aplicarAtrasos(a => { a.embarque = inteiroEntre(el('sim-atrasos-embarque').value, 60); }));
+    el('sim-atrasos-novos').addEventListener('click', () => aplicarAtrasos(a => {
+        a.semente = (Number(a.semente) || 1) + 1;
+        adicionarEvento(`[Atrasos] Novos atrasos simulados (cenário ${a.semente}).`);
+    }));
+
     /** Depois de alterar o zonamento: guarda, redesenha e volta a planear o dia. */
     function aplicarConfig() {
         guardarConfig();
+        renderControlosAtrasos();
         renderConfig();
         renderLegenda();
         criarLista();
@@ -950,6 +1202,7 @@
         aplicarConfig();
     });
     renderConfig();
+    renderControlosAtrasos();
     renderLegenda();
 
     el('sim-load').addEventListener('click', carregar);

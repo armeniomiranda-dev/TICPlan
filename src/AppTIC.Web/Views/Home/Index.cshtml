@@ -16,8 +16,14 @@
         ("Feeds GTFS", (int)ViewBag.NumFeeds, "file-earmark-zip", "GtfsFeeds") }
         .Where(c => isAdmin || c.Item4 != "Operadores");
 }
+@section Head {
+    @if (isAdmin)
+    {
+        <link rel="stylesheet" href="~/css/painel-publico.css" asp-append-version="true" />
+    }
+}
 <div class="page-header">
-    <h1>Início @(isAdmin ? "· todos os logins" : operador is not null ? $"· {operador}" : "")</h1>
+    <h1>Início @(isAdmin ? "" : operador is not null ? $"· {operador}" : "")</h1>
 </div>
 
 @if (!isAdmin && operador is null)
@@ -48,7 +54,35 @@
             <input type="date" class="form-control form-control-sm w-auto" id="ocupacaoDia" value="@hoje.ToString("yyyy-MM-dd")" aria-label="Dia" />
         </div>
         <div class="card-body">
-            <div class="d-flex flex-wrap gap-4 small mb-2" id="ocupacaoResumo"></div>
+            <section class="sim-painel-publico" aria-label="Painel de informação ao público">
+                <div class="sim-painel-publico-topo">
+                    <h2><i class="bi bi-signpost-split"></i> Terminal Intermodal de Campanhã · Informação ao público</h2>
+                    <span class="sim-painel-relogio" id="painelRelogio">--:--</span>
+                </div>
+                <p class="sim-painel-aviso" id="painelAviso"></p>
+                <div class="sim-painel-colunas">
+                    <div>
+                        <h3><i class="bi bi-box-arrow-up-right"></i> Partidas <small>Departures</small></h3>
+                        <div class="sim-painel-rolagem" id="painelPartidasRolagem">
+                            <table class="sim-painel-tabela com-linha">
+                                <thead><tr><th scope="col">Hora</th><th scope="col">Destino</th><th scope="col">Operador</th><th scope="col">Linha</th><th scope="col">Observações</th></tr></thead>
+                                <tbody id="painelPartidas"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                    <div>
+                        <h3><i class="bi bi-box-arrow-in-down-right"></i> Chegadas <small>Arrivals</small></h3>
+                        <div class="sim-painel-rolagem" id="painelChegadasRolagem">
+                            <table class="sim-painel-tabela com-linha">
+                                <thead><tr><th scope="col">Hora</th><th scope="col">Origem</th><th scope="col">Operador</th><th scope="col">Linha</th><th scope="col">Observações</th></tr></thead>
+                                <tbody id="painelChegadas"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+                <div class="sim-painel-rodape" id="painelRodape"></div>
+            </section>
+            <div class="d-flex flex-wrap gap-4 small mb-2 mt-3" id="ocupacaoResumo"></div>
             <div id="ocupacaoGrafico" style="height:320px; cursor:pointer"></div>
             <div class="form-text">Quando o TIC é início ou fim de viagem conta o tempo de embarque/desembarque da circulação (10 min se não estiver indicado).</div>
             <div class="row g-4 mt-1">
@@ -267,7 +301,112 @@
                     selecionar(atual);
                 }
 
+                // ---- Painel de informação ao público: horário do dia e, na FlixBus, tempo real ----
+                const LIMIAR_ATRASO = 3; // min a partir dos quais a viagem aparece como atrasada
+                let painel = null, painelDia = null;
+                const hhmm = m => { const x = ((m % 1440) + 1440) % 1440; return `${String(Math.floor(x / 60)).padStart(2, '0')}:${String(x % 60).padStart(2, '0')}`; };
+                const hojeIsoAgora = () => { const a = new Date(); return `${a.getFullYear()}-${String(a.getMonth() + 1).padStart(2, '0')}-${String(a.getDate()).padStart(2, '0')}`; };
+                const minutoAgora = () => { const a = new Date(); return a.getHours() * 60 + a.getMinutes(); };
+
+                /** Minuto atual relativo ao dia do painel: -∞ num dia futuro, +∞ num dia passado. */
+                function agoraNoDia() {
+                    const hoje = hojeIsoAgora();
+                    return painelDia === hoje ? minutoAgora() : painelDia < hoje ? Infinity : -Infinity;
+                }
+
+                function estadoDe(l, agora, partida) {
+                    if (l.Cancelada) return { texto: 'Cancelado', classe: 'estado-atraso', passou: (l.MinutoEstimado ?? l.MinutoPrevisto) < agora };
+                    if (!l.TempoReal) return { texto: 'Programado', classe: 'estado-programado', passou: l.MinutoPrevisto < agora };
+                    const est = l.MinutoEstimado ?? l.MinutoPrevisto, atraso = l.AtrasoMinutos ?? 0;
+                    if (est <= agora) return { texto: `${partida ? 'Partiu' : 'Chegou'} ${hhmm(est)}`, classe: 'estado-fim', passou: true };
+                    if (atraso >= LIMIAR_ATRASO) return { texto: `Atrasado · ${hhmm(est)} (+${atraso})`, classe: 'estado-atraso' };
+                    if (atraso <= -2) return { texto: `Antecipado · ${hhmm(est)}`, classe: 'estado-ok' };
+                    return { texto: 'A horas', classe: 'estado-ok' };
+                }
+
+                function celula(valor, classe, titulo) {
+                    const td = document.createElement('td');
+                    td.textContent = valor ?? '—';
+                    if (classe) td.className = classe;
+                    td.title = titulo ?? valor ?? '';
+                    return td;
+                }
+
+                function desenharTabela(tbody, linhas, agora, vazio, partida) {
+                    if (linhas.length === 0) {
+                        const tr = document.createElement('tr'), td = celula(vazio, 'estado-fim');
+                        td.colSpan = 5; tr.append(td); tbody.replaceChildren(tr); return -1;
+                    }
+                    let primeiraFutura = -1;
+                    tbody.replaceChildren(...linhas.map((l, i) => {
+                        const e = estadoDe(l, agora, partida);
+                        if (!e.passou && primeiraFutura < 0) primeiraFutura = i;
+                        const tr = document.createElement('tr');
+                        if (e.passou) tr.className = 'passou';
+                        const obs = celula(e.texto, e.classe, l.TempoReal ? `${e.texto} · tempo real FlixBus` : `${e.texto} · horário registado`);
+                        if (l.TempoReal) {
+                            const icone = document.createElement('i');
+                            icone.className = 'bi bi-broadcast tempo-real';
+                            icone.setAttribute('aria-label', 'Tempo real');
+                            obs.prepend(icone);
+                        }
+                        tr.append(celula(hhmm(l.MinutoPrevisto), 'hora'), celula(l.Local), celula(l.Operador), celula(l.Linha), obs);
+                        return tr;
+                    }));
+                    return primeiraFutura;
+                }
+
+                function desenharPainel(rolar) {
+                    if (!painel) return;
+                    const agora = agoraNoDia(), hoje = painelDia === hojeIsoAgora();
+                    document.getElementById('painelRelogio').textContent = hoje ? hhmm(minutoAgora())
+                        : new Date(painelDia + 'T00:00').toLocaleDateString('pt-PT');
+                    const tabelas = [
+                        ['painelPartidas', 'painelPartidasRolagem', painel.Partidas, 'Sem partidas neste dia.', true],
+                        ['painelChegadas', 'painelChegadasRolagem', painel.Chegadas, 'Sem chegadas neste dia.', false]];
+                    for (const [corpo, rolagem, linhas, vazio, partida] of tabelas) {
+                        const i = desenharTabela(document.getElementById(corpo), linhas, agora, vazio, partida);
+                        if (rolar) {
+                            const caixa = document.getElementById(rolagem);
+                            const alvo = i > 0 ? caixa.querySelectorAll('tbody tr')[Math.max(0, i - 2)] : null;
+                            caixa.scrollTop = alvo ? alvo.offsetTop - caixa.querySelector('thead').offsetHeight : i < 0 && hoje ? caixa.scrollHeight : 0;
+                        }
+                    }
+
+                    const emTempoReal = [...painel.Partidas, ...painel.Chegadas].filter(l => l.TempoReal).length;
+                    const obtido = painel.TempoRealObtidoEm ? new Date(painel.TempoRealObtidoEm).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : null;
+                    document.getElementById('painelAviso').textContent =
+                        'Horas do horário registado na aplicação. Com o ícone de tempo real: hora estimada pela FlixBus'
+                        + (obtido ? ` (atualizada às ${obtido})` : '') + '; os outros operadores ainda não têm tempo real.'
+                        + (painel.TempoRealErro ? ` ${painel.TempoRealErro}` : '');
+
+                    const atrasadas = painel.Partidas.filter(l => l.TempoReal && !l.Cancelada && (l.AtrasoMinutos ?? 0) >= LIMIAR_ATRASO && (l.MinutoEstimado ?? l.MinutoPrevisto) > agora).slice(0, 4);
+                    const canceladas = painel.Partidas.filter(l => l.Cancelada && l.MinutoPrevisto > agora).slice(0, 2);
+                    const avisos = [
+                        ...atrasadas.map(l => `${l.Operador} ${hhmm(l.MinutoPrevisto)} para ${l.Local ?? l.Linha ?? '—'} parte com ${l.AtrasoMinutos} min de atraso`),
+                        ...canceladas.map(l => `${l.Operador} ${hhmm(l.MinutoPrevisto)} para ${l.Local ?? l.Linha ?? '—'} foi cancelado`)];
+                    document.getElementById('painelRodape').textContent = avisos.length
+                        ? `Informação: ${avisos.join(' · ')}. Pedimos desculpa pelo incómodo.`
+                        : `${painel.Partidas.length} partida(s) · ${painel.Chegadas.length} chegada(s) · ${emTempoReal} em tempo real.`;
+                }
+
+                async function carregarPainel(rolar) {
+                    const dia = diaInput.value;
+                    const r = await fetch(`@Url.Action("Painel")?dia=${dia}`, { cache: 'no-store' });
+                    if (dia !== diaInput.value) return; // o dia mudou entretanto
+                    if (!r.ok) { document.getElementById('painelAviso').textContent = 'Erro ao carregar o painel.'; return; }
+                    painel = await r.json();
+                    painelDia = dia;
+                    desenharPainel(rolar);
+                }
+
+                // Hoje: tempo real atualizado a cada 30 s; o relógio e os estados a cada 15 s.
+                setInterval(() => { if (diaInput.value === hojeIsoAgora()) carregarPainel(false); }, 30000);
+                setInterval(() => desenharPainel(false), 15000);
+
+                diaInput.addEventListener('change', () => carregarPainel(true));
                 diaInput.addEventListener('change', carregar);
+                carregarPainel(true);
                 carregar();
             })();
         </script>

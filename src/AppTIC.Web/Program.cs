@@ -216,6 +216,18 @@ terminalApi.MapPost("/planear-dia", (PlaneamentoPedido pedido, ICaisService solv
         : Results.Ok(resultado);
 });
 
+// Simulação com atrasos: as horas de entrada e saída também são decididas pelo OR-Tools.
+terminalApi.MapPost("/planear-atrasos", (PlaneamentoAtrasosPedido pedido) =>
+{
+    if (PlaneadorAtrasos.Validar(pedido) is { } erro)
+        return Results.BadRequest(new { Mensagem = erro });
+
+    var resultado = PlaneadorAtrasos.Planear(pedido);
+    return resultado is null
+        ? Results.Conflict(new { Mensagem = "Os autocarros já atracados são incompatíveis entre si; não é possível planear." })
+        : Results.Ok(resultado);
+});
+
 terminalApi.MapPost("/chegada",(NovaChegadaRequest pedido, ITerminalStateStore store) =>
 {
     if (string.IsNullOrWhiteSpace(pedido.Id) || !Enum.IsDefined(pedido.Zona) ||

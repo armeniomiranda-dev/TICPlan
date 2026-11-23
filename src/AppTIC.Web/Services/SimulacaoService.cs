@@ -9,10 +9,14 @@ public record SimulacaoOrigem(
     string? Linha, string? Origem, string? Destino,
     TimeOnly? Chegada, TimeOnly? Partida, int PermanenciaMinutos, ZonaCais? Categoria = null);
 
-/// <summary>Categoria: zona de cais da circulação (Lisboa/Internacional/Norte/Comum), em texto para o JS.</summary>
+/// <summary>
+/// Categoria: zona de cais da circulação (Lisboa/Internacional/Norte/Comum), em texto para o JS.
+/// Chega / Parte: a circulação tem hora de chegada / de partida no TIC (Destino só chega, Origem só parte).
+/// </summary>
 public record SimulacaoPassagem(
     string Id, string ViagemId, string Operador, string? Linha, string? Origem, string? Destino,
-    DateOnly DataCirculacao, int InicioSegundos, int FimSegundos, bool PermanenciaEstimada, string? Categoria = null);
+    DateOnly DataCirculacao, int InicioSegundos, int FimSegundos, bool PermanenciaEstimada, string? Categoria = null,
+    bool Chega = true, bool Parte = true);
 
 public class SimulacaoService(ApplicationDbContext db, IConfiguration config)
 {
@@ -28,7 +32,9 @@ public class SimulacaoService(ApplicationDbContext db, IConfiguration config)
                 d.CirculacaoId,
                 d.Data,
                 d.Circulacao!.ViagemId,
-                Operador = d.Circulacao.Operador!.Abreviatura ?? d.Circulacao.Operador.Designacao,
+                // Abreviatura vazia (ex.: Flixbus) conta como sem abreviatura.
+                Operador = d.Circulacao.Operador!.Abreviatura == null || d.Circulacao.Operador.Abreviatura == ""
+                    ? d.Circulacao.Operador.Designacao : d.Circulacao.Operador.Abreviatura,
                 Linha = d.Circulacao.LinhaId,
                 Origem = d.Circulacao.Origem == null ? null : d.Circulacao.Origem.Nome,
                 Destino = d.Circulacao.Destino == null ? null : d.Circulacao.Destino.Nome,
@@ -72,6 +78,7 @@ public class SimulacaoService(ApplicationDbContext db, IConfiguration config)
             (int)(permanencia.Inicio - inicioDia).TotalSeconds,
             (int)(permanencia.Fim - inicioDia).TotalSeconds,
             origem.Chegada is null || origem.Partida is null,
-            origem.Categoria?.ToString());
+            origem.Categoria?.ToString(),
+            origem.Chegada is not null, origem.Partida is not null);
     }
 }

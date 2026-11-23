@@ -1,0 +1,36 @@
+/* Painel de informação ao público (estilo painel de partidas): página inicial e modo de simulação com atrasos. */
+.sim-painel-publico { border: 1px solid #1f2937; border-radius: .8rem; padding: .8rem; }
+.sim-painel-publico { margin-bottom: .8rem; background: #05070d; border-color: #1f2937; font-family: "DejaVu Sans Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.sim-painel-publico-topo { display: flex; justify-content: space-between; align-items: center; gap: .75rem; border-bottom: 2px solid #facc15; padding-bottom: .5rem; }
+.sim-painel-publico-topo h2 { margin: 0; font-size: 1rem; color: #facc15; letter-spacing: .03em; text-transform: uppercase; }
+.sim-painel-relogio { font-size: 1.5rem; font-weight: 700; color: #facc15; background: #111827; border-radius: .4rem; padding: .1rem .6rem; }
+.sim-painel-aviso { margin: .35rem 0 .6rem; font-size: .7rem; color: #9ca3af; }
+.sim-painel-colunas { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 34rem), 1fr)); gap: 1rem; }
+.sim-painel-colunas h3 { font-size: .95rem; color: #fff; text-transform: uppercase; margin: 0 0 .35rem; }
+.sim-painel-colunas h3 small { color: #9ca3af; font-size: .7rem; text-transform: none; font-style: italic; margin-left: .3rem; }
+.sim-painel-tabela { width: 100%; border-collapse: collapse; font-size: .8rem; table-layout: fixed; }
+.sim-painel-tabela th { text-align: left; color: #9ca3af; font-weight: 400; font-size: .68rem; text-transform: uppercase; padding: .25rem .4rem; border-bottom: 1px solid #374151; }
+.sim-painel-tabela th:nth-child(1) { width: 3.6rem; }
+.sim-painel-tabela th:nth-child(4) { width: 3.2rem; }
+.sim-painel-tabela th:nth-child(3) { width: 7.5rem; }
+.sim-painel-tabela th:nth-child(5) { width: 10.5rem; }
+.sim-painel-tabela td { padding: .3rem .4rem; color: #fde68a; border-bottom: 1px solid #111827; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sim-painel-tabela tbody tr:nth-child(odd) td { background: #0b1220; }
+.sim-painel-tabela td.hora { color: #fff; font-weight: 700; }
+.sim-painel-tabela td.cais { color: #fff; font-weight: 700; text-align: center; }
+.sim-painel-tabela .estado-ok { color: #4ade80; }
+.sim-painel-tabela .estado-atraso { color: #f87171; font-weight: 700; }
+.sim-painel-tabela .estado-aviso { color: #fb923c; }
+.sim-painel-tabela .estado-embarque { color: #22d3ee; font-weight: 700; animation: sim-piscar 1.2s ease-in-out infinite alternate; }
+.sim-painel-tabela .estado-fim { color: #6b7280; }
+.sim-painel-tabela tr.passou td { opacity: .55; }
+.sim-painel-rodape { margin-top: .6rem; padding-top: .4rem; border-top: 1px solid #374151; font-size: .75rem; color: #fde68a; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+@keyframes sim-piscar { to { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .sim-painel-tabela .estado-embarque { animation: none; } }
+.sim-painel-rolagem { max-height: 24rem; overflow-y: auto; scrollbar-color: #374151 transparent; }
+.sim-painel-rolagem thead th { position: sticky; top: 0; background: #05070d; z-index: 1; }
+.sim-painel-tabela .tempo-real { color: #73d700; margin-right: .3rem; }
+.sim-painel-tabela .estado-programado { color: #cbd5e1; }
+.sim-painel-tabela.com-linha th:nth-child(3) { width: 7rem; }
+.sim-painel-tabela.com-linha th:nth-child(4) { width: 6.5rem; }
+.sim-painel-tabela.com-linha th:nth-child(5) { width: 13rem; }

@@ -41,8 +41,62 @@ const SimulacaoPlaneador = (() => {
                     { id: 'Espera', nome: 'Espera (tomada)', cor: '#ef4444', reserva: false, preferencia: 'Fundo', ateMinutos: null }
                 ],
                 cais: porPermanencia
+            },
+            // Zonas por tempo de permanência (curta, média, longa) com atrasos simulados: as horas também são otimizadas.
+            Atrasos: {
+                criterio: 'Permanencia',
+                ultimoRecurso: true,
+                categorias: [
+                    { id: 'Curta', nome: 'Curta', cor: '#22c55e', reserva: false, preferencia: 'Saida', ateMinutos: 5 },
+                    { id: 'Media', nome: 'Média', cor: '#eab308', reserva: true, preferencia: 'Nenhuma', ateMinutos: 15 },
+                    { id: 'Longa', nome: 'Longa', cor: '#ef4444', reserva: false, preferencia: 'Fundo', ateMinutos: null }
+                ],
+                cais: Object.fromEntries(Object.entries(porPermanencia)
+                    .map(([id, c]) => [id, { Rapida: 'Curta', Intermedia: 'Media', Espera: 'Longa' }[c]]))
             }
         };
+    }
+
+    /** Intensidade dos atrasos simulados: probabilidade de atraso e atraso máximo (min). */
+    const INTENSIDADES = {
+        baixa: { probabilidade: 0.15, maximo: 10, nome: 'Baixa' },
+        media: { probabilidade: 0.35, maximo: 20, nome: 'Média' },
+        alta: { probabilidade: 0.6, maximo: 40, nome: 'Alta' }
+    };
+
+    /** Número pseudo-aleatório em [0, 1) estável para o mesmo texto (o mesmo autocarro e semente dão o mesmo atraso). */
+    function aleatorio(texto) {
+        let h = 2166136261;
+        for (let i = 0; i < texto.length; i++) h = Math.imul(h ^ texto.charCodeAt(i), 16777619);
+        h += 0x6d2b79f5;
+        let t = h;
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    }
+
+    /**
+     * Atraso simulado à chegada (min) de cada viagem: a maioria chega à hora; as atrasadas têm atrasos pequenos
+     * mais vezes do que grandes; algumas chegam 1–3 min adiantadas. Os carros fora do plano chegam à hora.
+     */
+    function gerarAtrasos(viagens, intensidade = 'media', semente = 1) {
+        const p = INTENSIDADES[intensidade] ?? INTENSIDADES.media;
+        const atrasos = new Map();
+        for (const v of viagens) {
+            if (v.ForaDoPlano) { atrasos.set(v.Id, 0); continue; }
+            const u = aleatorio(`${semente}|${v.Id}|a`);
+            const magnitude = aleatorio(`${semente}|${v.Id}|m`);
+            if (u < p.probabilidade) atrasos.set(v.Id, 1 + Math.floor(magnitude * magnitude * p.maximo));
+            else if (u > 0.93) atrasos.set(v.Id, -1 - Math.floor(magnitude * 3));
+            else atrasos.set(v.Id, 0);
+        }
+        return atrasos;
+    }
+
+    /** Corpo do pedido de planeamento com atrasos (OR-Tools: horas e cais); entrada/saída em veículos por minuto (0 = sem limite). */
+    function pedidoAtrasos(esquema, autocarros, ordemSaida = ORDEM_SAIDA, entrada = 3, saida = 3) {
+        const base = pedido(esquema, autocarros, ordemSaida);
+        return { ...base, CapacidadeEntradaPorMinuto: entrada, CapacidadeSaidaPorMinuto: saida };
     }
 
     /** Zonamento livre (modo da simulação e referência da comparação): uma só categoria com todos os cais e sem posição preferida. */
@@ -130,7 +184,8 @@ const SimulacaoPlaneador = (() => {
 
     return {
         zonas, caisComuns, TOTAL_CAIS, ORDEM_SAIDA,
-        esquemasPorOmissao, esquemaLivre, categoriaDe, caisDaCategoria, opcoes, categoriaPorPermanencia, pedido, alocar
+        esquemasPorOmissao, esquemaLivre, categoriaDe, caisDaCategoria, opcoes, categoriaPorPermanencia, pedido, alocar,
+        INTENSIDADES, gerarAtrasos, pedidoAtrasos
     };
 })();
 

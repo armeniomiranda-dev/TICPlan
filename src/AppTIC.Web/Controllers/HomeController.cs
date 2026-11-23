@@ -54,6 +54,16 @@ public class HomeController(ApplicationDbContext db, OcupacaoTerminal ocupacao) 
         });
     }
 
+    /// <summary>Painel de informação ao público do dia: horário registado e, na FlixBus, tempo real (quando disponível).</summary>
+    [HttpGet, Authorize(Roles = Roles.Admin)]
+    [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
+    public async Task<IActionResult> Painel(DateOnly? dia, [FromServices] SimulacaoService simulacao,
+        [FromServices] FlixbusRealtimeStore flixbus, CancellationToken ct)
+    {
+        var d = dia ?? DateOnly.FromDateTime(DateTime.Today);
+        return Json(PainelPublico.Montar(d, await simulacao.DoDiaAsync(d, ct), flixbus.Atual));
+    }
+
     [AllowAnonymous]
     [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
     public IActionResult Error() =>

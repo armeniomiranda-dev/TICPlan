@@ -4,6 +4,7 @@
 
 @section Head {
     <link rel="stylesheet" href="~/css/simulacao.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/painel-publico.css" asp-append-version="true" />
 }
 
 <div class="simulacao" id="simulacao" data-url="@Url.Action("Dados", "Simulacao")">
@@ -47,7 +48,7 @@
         <label>Data <input id="sim-date" type="date" value="@DateTime.Today.ToString("yyyy-MM-dd")" /></label>
         <button id="sim-load" type="button"><i class="bi bi-arrow-clockwise"></i> Carregar</button>
         <label>Zonamento
-            <select id="sim-mode"><option value="Livre">Livre (qualquer cais)</option><option value="Regiao">Por região</option><option value="Permanencia">Por tempo de permanência</option></select>
+            <select id="sim-mode"><option value="Livre">Livre (qualquer cais)</option><option value="Regiao">Por região</option><option value="Permanencia">Por tempo de permanência</option><option value="Atrasos">Zonas curta / média / longa · com atrasos</option></select>
         </label>
         <button id="sim-plan" type="button" disabled><i class="bi bi-cpu"></i> Planear dia (Algoritmo de Otimização)</button>
         <button id="sim-play" type="button" disabled><i class="bi bi-play-fill"></i> Iniciar</button>
@@ -59,11 +60,46 @@
             <input id="sim-time" type="range" min="0" max="86400" value="0" step="60" disabled aria-label="Hora simulada" />
         </label>
     </div>
+    <div id="sim-atrasos-controlos" class="sim-controls sim-atrasos-controlos" hidden>
+        <strong><i class="bi bi-clock-history"></i> Atrasos simulados</strong>
+        <label>Intensidade
+            <select id="sim-atrasos-intensidade"><option value="baixa">Baixa</option><option value="media">Média</option><option value="alta">Alta</option></select>
+        </label>
+        <label title="0 = sem limite">Entrada (veículos/min) <input id="sim-atrasos-entrada" type="number" min="0" max="20" step="1" /></label>
+        <label title="0 = sem limite">Saída (veículos/min) <input id="sim-atrasos-saida" type="number" min="0" max="20" step="1" /></label>
+        <label>Embarque mínimo (min) <input id="sim-atrasos-embarque" type="number" min="0" max="60" step="1" /></label>
+        <button id="sim-atrasos-novos" type="button"><i class="bi bi-shuffle"></i> Gerar novos atrasos</button>
+        <span id="sim-atrasos-resumo" class="sim-atrasos-resumo"></span>
+    </div>
     <div id="sim-status" class="sim-status" role="status" aria-live="polite">A carregar circulações...</div>
     <div id="sim-overflow-alert" class="sim-overflow-alert" role="alert" aria-live="assertive" hidden>
         <strong>Alerta de falta de espaço</strong>
         <span id="sim-overflow-text"></span>
     </div>
+    <section id="sim-painel-publico" class="sim-panel sim-painel-publico" hidden aria-label="Painel de informação ao público">
+        <div class="sim-painel-publico-topo">
+            <h2><i class="bi bi-signpost-split"></i> Terminal Intermodal de Campanhã · Informação ao público</h2>
+            <span class="sim-painel-relogio" id="sim-painel-relogio">00:00</span>
+        </div>
+        <p class="sim-painel-aviso">Simulação: atrasos e cais gerados pelo modelo, não são informação real.</p>
+        <div class="sim-painel-colunas">
+            <div>
+                <h3><i class="bi bi-box-arrow-up-right"></i> Partidas <small>Departures</small></h3>
+                <table class="sim-painel-tabela">
+                    <thead><tr><th scope="col">Hora</th><th scope="col">Destino</th><th scope="col">Operador</th><th scope="col">Cais</th><th scope="col">Observações</th></tr></thead>
+                    <tbody id="sim-painel-partidas"></tbody>
+                </table>
+            </div>
+            <div>
+                <h3><i class="bi bi-box-arrow-in-down-right"></i> Chegadas <small>Arrivals</small></h3>
+                <table class="sim-painel-tabela">
+                    <thead><tr><th scope="col">Hora</th><th scope="col">Origem</th><th scope="col">Operador</th><th scope="col">Cais</th><th scope="col">Observações</th></tr></thead>
+                    <tbody id="sim-painel-chegadas"></tbody>
+                </table>
+            </div>
+        </div>
+        <div class="sim-painel-rodape" id="sim-painel-rodape"></div>
+    </section>
     <div class="sim-grid">
         <section class="sim-panel sim-map">
             <div class="sim-panel-heading"><h2>Terminal · planta esquemática</h2><span id="sim-map-legend"></span></div>

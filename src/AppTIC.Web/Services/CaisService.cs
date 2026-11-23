@@ -183,36 +183,28 @@ public class CaisService : ICaisService
     }
 
     /// <summary>
-    /// Custo de cada opção: o nível (0 cais da categoria, 1 reserva, 2 outra categoria em último recurso) e, dentro
-    /// do nível, a distância à posição preferida (junto à saída ou no fundo).
+    /// Cais possíveis de cada categoria, por ordem de número, com o custo: o nível (0 cais da categoria, 1 reserva,
+    /// 2 outra categoria em último recurso) e, dentro do nível, a distância à posição preferida (saída ou fundo).
     /// </summary>
-    private static (CpModel Model, List<Escolha> Escolhas) Construir(PlaneamentoPedido pedido, bool obrigatorio)
+    public static Dictionary<string, List<(int Cais, long Custo)>> OpcoesPorCategoria(
+        IReadOnlyList<CategoriaCaisDto> categorias, bool ultimoRecurso, IReadOnlyList<int>? ordemSaida)
     {
-        // 1. Criar o modelo
-        var model = new CpModel();
-        var intervalos = Enumerable.Range(1, TotalCais).ToDictionary(c => c, _ => new List<IntervalVar>());
-        var escolhas = new List<Escolha>();
-
-        var categorias = pedido.Categorias.ToDictionary(c => c.Id, StringComparer.Ordinal);
-        var caisReserva = pedido.Categorias.Where(c => c.Reserva).SelectMany(c => c.Cais).ToHashSet();
-        var posicaoSaida = (pedido.OrdemSaida ?? OrdemSaidaPorOmissao)
+        var caisReserva = categorias.Where(c => c.Reserva).SelectMany(c => c.Cais).ToHashSet();
+        var posicaoSaida = (ordemSaida ?? OrdemSaidaPorOmissao)
             .Select((cais, posicao) => (cais, posicao)).ToDictionary(p => p.cais, p => (long)p.posicao);
 
         // Subir um nível pesa sempre mais do que qualquer diferença de posição dentro do nível.
-        long pesoNivel = pedido.Categorias.Any(c => c.Preferencia != PreferenciaCais.Nenhuma) ? TotalCais + 3 : 1;
+        long pesoNivel = categorias.Any(c => c.Preferencia != PreferenciaCais.Nenhuma) ? TotalCais + 3 : 1;
 
-        for (var indice = 0; indice < pedido.Autocarros.Count; indice++)
+        var resultado = new Dictionary<string, List<(int Cais, long Custo)>>(StringComparer.Ordinal);
+        foreach (var categoria in categorias)
         {
-            var autocarro = pedido.Autocarros[indice];
-            if (!categorias.TryGetValue(autocarro.Categoria, out var categoria))
-                throw new ArgumentException($"Categoria de cais desconhecida: {autocarro.Categoria}.", nameof(pedido));
             var caisPrimarios = categoria.Cais.ToHashSet();
-
-            var opcoes = new List<BoolVar>();
+            var lista = new List<(int Cais, long Custo)>();
             for (var cais = 1; cais <= TotalCais; cais++)
             {
                 // Uma categoria lotada pode usar os cais de reserva; os de outra categoria só em último recurso.
-                var nivel = caisPrimarios.Contains(cais) ? 0 : caisReserva.Contains(cais) ? 1 : pedido.UltimoRecurso ? 2 : -1;
+                var nivel = caisPrimarios.Contains(cais) ? 0 : caisReserva.Contains(cais) ? 1 : ultimoRecurso ? 2 : -1;
                 if (nivel < 0) continue;
                 var preferencia = categoria.Preferencia switch
                 {
@@ -220,7 +212,30 @@ public class CaisService : ICaisService
                     PreferenciaCais.Fundo => TotalCais - 1 - posicaoSaida[cais],
                     _ => 0
                 };
+                lista.Add((cais, nivel * pesoNivel + preferencia));
+            }
+            resultado[categoria.Id] = lista;
+        }
+        return resultado;
+    }
 
+    private static (CpModel Model, List<Escolha> Escolhas) Construir(PlaneamentoPedido pedido, bool obrigatorio)
+    {
+        // 1. Criar o modelo
+        var model = new CpModel();
+        var intervalos = Enumerable.Range(1, TotalCais).ToDictionary(c => c, _ => new List<IntervalVar>());
+        var escolhas = new List<Escolha>();
+        var opcoesPorCategoria = OpcoesPorCategoria(pedido.Categorias, pedido.UltimoRecurso, pedido.OrdemSaida);
+
+        for (var indice = 0; indice < pedido.Autocarros.Count; indice++)
+        {
+            var autocarro = pedido.Autocarros[indice];
+            if (!opcoesPorCategoria.TryGetValue(autocarro.Categoria, out var possiveis))
+                throw new ArgumentException($"Categoria de cais desconhecida: {autocarro.Categoria}.", nameof(pedido));
+
+            var opcoes = new List<BoolVar>();
+            foreach (var (cais, custo) in possiveis)
+            {
                 // 2. Definir as variáveis
                 // x[a,c] ∈ {0,1}: 1 se o autocarro a fica no cais c.
                 var escolhido = model.NewBoolVar($"autocarro_{escolhas.Count}_cais_{cais}");
@@ -232,7 +247,7 @@ public class CaisService : ICaisService
                     $"intervalo_{escolhas.Count}");
                 opcoes.Add(escolhido);
                 intervalos[cais].Add(intervalo);
-                escolhas.Add(new Escolha(indice, autocarro, cais, nivel * pesoNivel + preferencia, escolhido));
+                escolhas.Add(new Escolha(indice, autocarro, cais, custo, escolhido));
 
                 // 3. Adicionar restrições — cais fixo: x[a,c] = 0 para qualquer c diferente do fixo.
                 if (autocarro.CaisFixo is { } fixo && cais != fixo)

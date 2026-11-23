@@ -124,3 +124,11 @@
 #sim-cmp-run:hover:not(:disabled) { background: #2563eb; }
 #sim-cmp-run:disabled { opacity: .5; }
 .sim-cmp-tabela thead small.sim-cmp-aviso { color: #fbbf24; }
+
+/* Modo com atrasos simulados: controlos (o painel ao público está em painel-publico.css). */
+.sim-atrasos-controlos { margin-top: .6rem; border: 1px solid #854d0e; background: #1c1407; }
+.sim-atrasos-controlos strong { color: #fcd34d; font-size: .85rem; }
+.sim-atrasos-controlos input[type=number] { width: 4.5rem; }
+.sim-atrasos-resumo { font-size: .75rem; color: #fde68a; }
+
+.sim-trip small.sim-trip-atraso { color: #fca5a5; }

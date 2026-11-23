@@ -77,3 +77,44 @@ public record PlaneamentoPedido(
     [property: JsonRequired] IReadOnlyList<AutocarroPlanoDto> Autocarros,
     bool UltimoRecurso = false,
     IReadOnlyList<int>? OrdemSaida = null);
+
+/// <summary>
+/// Autocarro no planeamento com atrasos simulados (minutos desde a meia-noite do dia simulado).
+/// EtaMinutos: hora a que chega de facto à entrada (horário + atraso simulado); não pode entrar antes.
+/// ChegadaPrevistaMinutos / PartidaPrevistaMinutos: horário publicado. Parte: tem partida do TIC com hora marcada
+/// (não sai antes dela). PermanenciaMinimaMinutos: o mínimo para largar/tomar passageiros quando vem atrasado.
+/// CaisFixo / ChegadaFixaMinutos / PartidaFixaMinutos: já atracado ou já partiu (cais e horas travados). CaisAnterior: cais do plano
+/// anterior, para não mudar sem necessidade ao replanear.
+/// </summary>
+public record AutocarroAtrasoDto(
+    [property: JsonRequired] string AutocarroId,
+    [property: JsonRequired] string Categoria,
+    [property: JsonRequired] int EtaMinutos,
+    [property: JsonRequired] int ChegadaPrevistaMinutos,
+    [property: JsonRequired] int PartidaPrevistaMinutos,
+    bool Parte = true,
+    int PermanenciaMinimaMinutos = 3,
+    int? CaisFixo = null,
+    int? ChegadaFixaMinutos = null,
+    int? PartidaFixaMinutos = null,
+    int? CaisAnterior = null);
+
+/// <summary>
+/// Pedido de planeamento com atrasos: as categorias (curta, média, longa permanência), uma entrada e uma saída
+/// com capacidade de N veículos por minuto (0 = sem limite), e os autocarros com a hora real de chegada.
+/// </summary>
+public record PlaneamentoAtrasosPedido(
+    [property: JsonRequired] IReadOnlyList<CategoriaCaisDto> Categorias,
+    [property: JsonRequired] IReadOnlyList<AutocarroAtrasoDto> Autocarros,
+    bool UltimoRecurso = false,
+    IReadOnlyList<int>? OrdemSaida = null,
+    int CapacidadeEntradaPorMinuto = 3,
+    int CapacidadeSaidaPorMinuto = 3);
+
+/// <summary>
+/// Horário simulado de um autocarro: cais (null se não houver lugar), entrada e saída efetivas,
+/// espera à porta (entrada − ETA) e atraso à partida face ao horário publicado.
+/// </summary>
+public record HorarioSimulado(string AutocarroId, int? Cais, int ChegadaMinutos, int PartidaMinutos, int EsperaEntradaMinutos, int AtrasoPartidaMinutos);
+
+public record PlaneamentoAtrasos(IReadOnlyList<HorarioSimulado> Horarios, IReadOnlyList<string> SemCais, bool Otimo);
