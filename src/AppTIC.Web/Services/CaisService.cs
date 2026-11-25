@@ -258,6 +258,11 @@ public class CaisService(ITerminalConfigProvider? configuracao = null) : ICaisSe
                 // x[a,c] ∈ {0,1}: 1 se o autocarro a fica no cais c.
                 var escolhido = model.NewBoolVar($"autocarro_{escolhas.Count}_cais_{cais}");
                 // Intervalo [chegada, partida) no cais c, que só existe quando x[a,c] = 1.
+                // TEMPO NO CAIS: é aqui que entra. As horas do horário são na PORTA do terminal (chegada = passa a
+                // entrada, partida = já cruzou a saída), por isso a circulação (entrada → cais + manobra de marcha atrás
+                // + cais → saída) já está dentro de partida − chegada e NÃO se soma; contá-la outra vez seria duplicar.
+                // O AddNoOverlap mais abaixo impede que dois autocarros ocupem o cais nesse tempo. A circulação só pesa
+                // no custo, como desempate (PenalizacaoTempo). A animação do simulador usa a mesma regra.
                 var intervalo = model.NewOptionalFixedSizeIntervalVar(
                     autocarro.ChegadaMinutos,
                     (long)autocarro.PartidaMinutos - autocarro.ChegadaMinutos,

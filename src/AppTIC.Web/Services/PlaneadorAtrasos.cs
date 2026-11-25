@@ -117,6 +117,8 @@ public static class PlaneadorAtrasos
             var minima = PermanenciaMinima(autocarro);
 
             // 2. Definir as variáveis: entrada a, permanência d e saída e = a + d (minutos).
+            // TEMPO PARADO NO CAIS: é a variável d (permanência), com mínimo PermanenciaMinima — o previsto no horário
+            // ou, para quem parte, o mínimo de embarque. Por cais, esse mínimo cresce com a circulação (ver minimaNoCais).
             var a = autocarro.ChegadaFixaMinutos is { } fixa
                 ? model.NewConstant(fixa)
                 : model.NewIntVar(autocarro.EtaMinutos, autocarro.EtaMinutos + FolgaMinutos, $"chegada_{indice}");
@@ -158,6 +160,8 @@ public static class PlaneadorAtrasos
                 var x = model.NewBoolVar($"autocarro_{indice}_cais_{cais}");
                 porCais[cais].Add(model.NewOptionalIntervalVar(a, d, e, x, $"cais_{indice}_{cais}"));
                 // Matriz de tempos: neste cais a permanência cobre também a circulação (entrada → cais + cais → saída).
+                // TEMPO PARADO NO CAIS (por cais): d ≥ mínimo de embarque + CirculacaoMinutos(cais), limitado ao previsto;
+                // o intervalo [a, a+d) acima é o que ocupa o cais no AddNoOverlap.
                 var minimaNoCais = PermanenciaMinima(autocarro, cais, config);
                 if (minimaNoCais > minima) model.Add(d >= minimaNoCais).OnlyEnforceIf(x);
                 var custoTotal = Custo(custo, autocarro, cais, config);
