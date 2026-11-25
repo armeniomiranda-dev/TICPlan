@@ -10,9 +10,12 @@ namespace AppTIC.Web.Services;
 /// <list type="bullet">
 /// <item>Uma só entrada e uma só saída, cada uma com capacidade de N veículos por minuto (1 = um de cada vez).</item>
 /// <item>Cada cais recebe um autocarro de cada vez, entre a entrada e a saída.</item>
-/// <item>Quem vem atrasado pode encurtar a permanência até ao mínimo, para recuperar o atraso.</item>
+/// <item>Quem vem atrasado pode encurtar a permanência até ao mínimo, para recuperar o atraso; a esse mínimo soma-se
+///       o tempo de circulação da matriz de tempos do cais escolhido (entrada → cais + cais → saída, em minutos).</item>
+/// <item>Só entram os cais operacionais da configuração do terminal.</item>
 /// <item>Objetivo: min 10·atraso à partida + 3·espera à porta + custo do cais (categoria, reserva, posição)
-///       + 5 se mudar do cais do plano anterior; deixar um autocarro sem cais pesa muito mais do que tudo isto.</item>
+///       + 5 se mudar do cais do plano anterior; a desempatar, os segundos de circulação da matriz de tempos;
+///       deixar um autocarro sem cais pesa muito mais do que tudo isto.</item>
 /// </list>
 /// </summary>
 public static class PlaneadorAtrasos
@@ -40,11 +43,12 @@ public static class PlaneadorAtrasos
     }
 
     /// <summary>Erro de validação do pedido, ou null se for válido.</summary>
-    public static string? Validar(PlaneamentoAtrasosPedido pedido)
+    public static string? Validar(PlaneamentoAtrasosPedido pedido, ConfigTerminal? configuracao = null)
     {
+        var config = configuracao ?? ConfigTerminal.Omissao;
         if (pedido.Categorias is null || pedido.Autocarros is null)
             return "Indique as categorias e os autocarros a planear.";
-        var categorias = CaisService.Validar(new PlaneamentoPedido(pedido.Categorias, [], pedido.UltimoRecurso, pedido.OrdemSaida));
+        var categorias = CaisService.Validar(new PlaneamentoPedido(pedido.Categorias, [], pedido.UltimoRecurso, pedido.OrdemSaida), config);
         if (categorias is not null) return categorias;
         if (pedido.CapacidadeEntradaPorMinuto is < 0 or > 20 || pedido.CapacidadeSaidaPorMinuto is < 0 or > 20)
             return "A capacidade da entrada e da saída tem de estar entre 0 (sem limite) e 20 veículos por minuto.";
@@ -56,7 +60,7 @@ public static class PlaneadorAtrasos
         if (pedido.Autocarros.Any(a => string.IsNullOrWhiteSpace(a.AutocarroId) || a.Categoria is null || !ids.Contains(a.Categoria) ||
                 a.ChegadaPrevistaMinutos >= a.PartidaPrevistaMinutos || a.PermanenciaMinimaMinutos < 0 ||
                 Math.Abs(a.EtaMinutos) > limite || Math.Abs(a.ChegadaPrevistaMinutos) > limite || Math.Abs(a.PartidaPrevistaMinutos) > limite ||
-                a.CaisFixo is < 1 or > CaisService.TotalCais || a.CaisAnterior is < 1 or > CaisService.TotalCais ||
+                (a.CaisFixo is { } fixo && !config.Operacional(fixo)) || a.CaisAnterior is < 1 or > CaisService.TotalCais ||
                 (a.ChegadaFixaMinutos is not null && a.CaisFixo is null) ||
                 (a.PartidaFixaMinutos is { } partida && (a.ChegadaFixaMinutos is not { } chegada || partida <= chegada))) ||
             pedido.Autocarros.Select(a => a.AutocarroId).Distinct(StringComparer.Ordinal).Count() != pedido.Autocarros.Count)
@@ -75,20 +79,33 @@ public static class PlaneadorAtrasos
         return a.Parte ? Math.Min(prevista, a.PermanenciaMinimaMinutos) : prevista;
     }
 
-    /// <summary>Plano com horários simulados, ou null se os autocarros já atracados forem incompatíveis entre si.</summary>
-    public static PlaneamentoAtrasos? Planear(PlaneamentoAtrasosPedido pedido, double maxSegundos = 10)
+    /// <summary>
+    /// Permanência mínima num cais concreto: ao tempo mínimo de embarque soma-se o de circulação desse cais
+    /// (entrada → cais + cais → saída), sem passar da permanência prevista no horário.
+    /// </summary>
+    private static int PermanenciaMinima(AutocarroAtrasoDto a, int cais, ConfigTerminal config)
     {
+        if (!a.Parte || a.PartidaFixaMinutos is not null) return PermanenciaMinima(a);
+        var prevista = a.PartidaPrevistaMinutos - a.ChegadaPrevistaMinutos;
+        return Math.Min(prevista, a.PermanenciaMinimaMinutos + config.CirculacaoMinutos(cais));
+    }
+
+    /// <summary>Plano com horários simulados, ou null se os autocarros já atracados forem incompatíveis entre si.</summary>
+    public static PlaneamentoAtrasos? Planear(PlaneamentoAtrasosPedido pedido, double maxSegundos = 10, ConfigTerminal? configuracao = null)
+    {
+        var config = configuracao ?? ConfigTerminal.Omissao;
+        const long escala = CaisService.EscalaTempo;
         if (pedido.Autocarros.Count == 0)
             return new PlaneamentoAtrasos([], [], true);
 
-        var opcoesPorCategoria = CaisService.OpcoesPorCategoria(pedido.Categorias, pedido.UltimoRecurso, pedido.OrdemSaida);
-        var gulosa = Gulosa(pedido, opcoesPorCategoria);
+        var opcoesPorCategoria = CaisService.OpcoesPorCategoria(pedido.Categorias, pedido.UltimoRecurso, pedido.OrdemSaida, config);
+        var gulosa = Gulosa(pedido, opcoesPorCategoria, config);
 
         // 1. Criar o modelo
         var model = new CpModel();
         var horizonteMin = pedido.Autocarros.Min(a => Math.Min(a.EtaMinutos, a.ChegadaFixaMinutos ?? a.EtaMinutos));
         var horizonteMax = pedido.Autocarros.Max(a => Math.Max(a.EtaMinutos, a.PartidaPrevistaMinutos)) + 2 * FolgaMinutos;
-        var porCais = Enumerable.Range(1, CaisService.TotalCais).ToDictionary(c => c, _ => new List<IntervalVar>());
+        var porCais = config.Operacionais.ToDictionary(c => c, _ => new List<IntervalVar>());
         var entradas = new List<IntervalVar>();
         var saidas = new List<IntervalVar>();
         var objetivo = LinearExpr.NewBuilder();
@@ -117,12 +134,12 @@ public static class PlaneadorAtrasos
                     model.Add(e >= autocarro.PartidaPrevistaMinutos).OnlyEnforceIf(presente);
                 var atraso = model.NewIntVar(0, horizonteMax + FolgaMinutos - autocarro.PartidaPrevistaMinutos, $"atraso_{indice}");
                 model.Add(atraso >= e - autocarro.PartidaPrevistaMinutos);
-                objetivo.AddTerm(atraso, PesoAtrasoPartida);
+                objetivo.AddTerm(atraso, PesoAtrasoPartida * escala);
             }
             // Espera à porta: a − ETA (o ETA é constante, por isso basta pesar a).
             if (autocarro.ChegadaFixaMinutos is null)
-                objetivo.AddTerm(a, PesoEsperaEntrada);
-            objetivo.AddTerm(presente, -PesoSemCais);
+                objetivo.AddTerm(a, PesoEsperaEntrada * escala);
+            objetivo.AddTerm(presente, -PesoSemCais * escala);
 
             // Entrada e saída únicas: no máximo N veículos por minuto. Quem já entrou (ou já saiu) não volta a passar lá.
             if (pedido.CapacidadeEntradaPorMinuto > 0 && autocarro.ChegadaFixaMinutos is null)
@@ -140,7 +157,10 @@ public static class PlaneadorAtrasos
                 // x[a,c] = 1 se o autocarro fica no cais c; o intervalo [a, e) no cais só existe quando x = 1.
                 var x = model.NewBoolVar($"autocarro_{indice}_cais_{cais}");
                 porCais[cais].Add(model.NewOptionalIntervalVar(a, d, e, x, $"cais_{indice}_{cais}"));
-                var custoTotal = custo + (autocarro.CaisAnterior is { } anterior && anterior != cais ? PesoMudancaCais : 0);
+                // Matriz de tempos: neste cais a permanência cobre também a circulação (entrada → cais + cais → saída).
+                var minimaNoCais = PermanenciaMinima(autocarro, cais, config);
+                if (minimaNoCais > minima) model.Add(d >= minimaNoCais).OnlyEnforceIf(x);
+                var custoTotal = Custo(custo, autocarro, cais, config);
                 if (custoTotal != 0) objetivo.AddTerm(x, custoTotal);
                 opcoes.Add(new Opcao(cais, custo, x));
             }
@@ -198,6 +218,14 @@ public static class PlaneadorAtrasos
             status == CpSolverStatus.Optimal);
     }
 
+    /// <summary>
+    /// Custo de um cais no objetivo: o principal (categoria, reserva, posição e mudança face ao plano anterior) e,
+    /// a desempatar, os segundos de circulação da matriz de tempos.
+    /// </summary>
+    private static long Custo(long custoCais, AutocarroAtrasoDto autocarro, int cais, ConfigTerminal config) =>
+        (custoCais + (autocarro.CaisAnterior is { } anterior && anterior != cais ? PesoMudancaCais : 0)) * CaisService.EscalaTempo
+        + config.PenalizacaoTempo(cais);
+
     /// <summary>Porta (entrada ou saída): no máximo <paramref name="capacidade"/> veículos no mesmo minuto.</summary>
     private static void Porta(CpModel model, List<IntervalVar> passagens, int capacidade)
     {
@@ -225,8 +253,10 @@ public static class PlaneadorAtrasos
     /// Solução gulosa (e de recurso): por ordem de chegada real, cada autocarro fica com o cais e a hora de entrada
     /// de menor custo, respeitando a entrada, a saída e os cais já ocupados. Os já atracados entram primeiro.
     /// </summary>
-    private static List<HorarioSimulado> Gulosa(PlaneamentoAtrasosPedido pedido, Dictionary<string, List<(int Cais, long Custo)>> opcoesPorCategoria)
+    private static List<HorarioSimulado> Gulosa(PlaneamentoAtrasosPedido pedido, Dictionary<string, List<(int Cais, long Custo)>> opcoesPorCategoria,
+        ConfigTerminal config)
     {
+        const long escala = CaisService.EscalaTempo;
         var ocupacao = Enumerable.Range(0, CaisService.TotalCais + 1).Select(_ => new List<(int Inicio, int Fim)>()).ToArray();
         var entradas = new Dictionary<int, int>();
         var saidas = new Dictionary<int, int>();
@@ -244,7 +274,6 @@ public static class PlaneadorAtrasos
         foreach (var i in ordem)
         {
             var autocarro = pedido.Autocarros[i];
-            var minima = PermanenciaMinima(autocarro);
             var possiveis = opcoesPorCategoria[autocarro.Categoria];
             if (autocarro.CaisFixo is { } fixo)
                 possiveis = [possiveis.FirstOrDefault(o => o.Cais == fixo, (Cais: fixo, Custo: 0L))];
@@ -252,7 +281,8 @@ public static class PlaneadorAtrasos
             (int Cais, int Chegada, int Partida, long Custo)? melhor = null;
             foreach (var (cais, custoCais) in possiveis)
             {
-                var custo = custoCais + (autocarro.CaisAnterior is { } anterior && anterior != cais ? PesoMudancaCais : 0);
+                var custo = Custo(custoCais, autocarro, cais, config);
+                var minima = PermanenciaMinima(autocarro, cais, config);
                 var inicio = autocarro.ChegadaFixaMinutos ?? autocarro.EtaMinutos;
                 var fimProcura = autocarro.ChegadaFixaMinutos ?? autocarro.EtaMinutos + FolgaMinutos;
                 for (var t = inicio; t <= fimProcura; t++)
@@ -270,7 +300,7 @@ public static class PlaneadorAtrasos
                     }
 
                     var atraso = autocarro.Parte ? Math.Max(0, partida - autocarro.PartidaPrevistaMinutos) : 0;
-                    var total = PesoAtrasoPartida * atraso + PesoEsperaEntrada * (t - inicio) + custo;
+                    var total = (PesoAtrasoPartida * atraso + PesoEsperaEntrada * (t - inicio)) * escala + custo;
                     if (melhor is null || total < melhor.Value.Custo) melhor = (cais, t, partida, total);
                     break; // entrar mais tarde neste cais só piora
                 }

@@ -5,6 +5,7 @@
 <div class="page-header">
     <h1>Importações</h1>
     <div class="d-flex gap-2">
+        <a class="btn btn-outline-secondary" asp-controller="PlanosOperacao" asp-action="Index"><i class="bi bi-journal-bookmark"></i> Planos de operação</a>
         <a class="btn btn-primary" asp-action="Excel"><i class="bi bi-file-earmark-spreadsheet"></i> Importar do Excel</a>
         <a class="btn btn-outline-primary" asp-controller="GtfsFeeds" asp-action="Index"><i class="bi bi-file-earmark-zip"></i> Importar do GTFS</a>
     </div>
@@ -26,6 +27,9 @@
 <script id="estadoTemplate" type="text/x-template">
     <span class="badge imp-${Estado}">${Estado}</span>
 </script>
+<script id="planoTemplate" type="text/x-template">
+    ${if(PlanoId)}<a href="@Url.Action("Details", "PlanosOperacao")/${PlanoId}">${Plano}</a>${else}${if(AnoPlano)}<a href="@Url.Action("Index", "PlanosOperacao")?ano=${AnoPlano}">${Plano}</a>${/if}${/if}
+</script>
 <script id="circTemplate" type="text/x-template">
     <a href="@Url.Action("Index", "Circulacoes")?importacaoId=${Id}">${Circulacoes}</a>
 </script>
@@ -45,6 +49,7 @@
         <e-grid-column field="Nome" headerText="Nome" width="220"></e-grid-column>
         <e-grid-column field="Fonte" headerText="Ficheiro / feed" width="240"></e-grid-column>
         <e-grid-column field="Estado" headerText="Estado" template="#estadoTemplate" width="120"></e-grid-column>
+        <e-grid-column field="Plano" headerText="Plano de operação" template="#planoTemplate" width="190"></e-grid-column>
         <e-grid-column field="DataInicio" headerText="Dias de" type="date" format="dd/MM/yyyy" width="110"></e-grid-column>
         <e-grid-column field="DataFim" headerText="até" type="date" format="dd/MM/yyyy" width="110"></e-grid-column>
         <e-grid-column field="Circulacoes" headerText="Circulações" template="#circTemplate" textAlign="Right" width="115"></e-grid-column>

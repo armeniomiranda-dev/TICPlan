@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+require('./terminal-fixture.cjs');
 const planeador = require('../src/AppTIC.Web/wwwroot/js/simulacao-planeador.js');
 
 const viagens = Array.from({ length: 400 }, (_, i) => ({ Id: `V${i}` }));

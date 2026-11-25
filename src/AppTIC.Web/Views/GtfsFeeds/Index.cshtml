@@ -53,7 +53,7 @@
     @if (isAdmin)
     {
         <button type="button" class="btn btn-sm btn-outline-danger" title="Eliminar"
-            onclick="appTic.postConfirm('@Url.Action("Delete")/${Id}', 'Eliminar este feed GTFS? O ficheiro será apagado.')"><i class="bi bi-trash"></i></button>
+            data-post-url="@Url.Action("Delete")/${Id}" data-confirm="Eliminar este feed GTFS? O ficheiro será apagado."><i class="bi bi-trash"></i></button>
     }
 </script>
 

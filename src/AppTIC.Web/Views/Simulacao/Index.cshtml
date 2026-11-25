@@ -1,3 +1,4 @@
+@model AppTIC.Web.Models.Terminal.ConfigTerminal
 @{
     ViewData["Title"] = "Simulação";
 }
@@ -11,7 +12,7 @@
     <div class="sim-header">
         <div>
             <h1><i class="bi bi-bus-front"></i> Simulação do terminal</h1>
-            <p>Circulações e horários registados na aplicação · 17 cais · simulação isolada</p>
+            <p>Circulações e horários registados na aplicação · <span id="sim-total-cais">@Model.Operacionais.Count cais operacionais</span> · simulação isolada</p>
         </div>
         <div class="sim-clock"><span>HORA SIMULADA</span><strong id="sim-clock">00:00:00</strong></div>
     </div>
@@ -21,6 +22,11 @@
             por região (a categoria da circulação) ou por tempo de permanência (paragens rápidas junto à saída, esperas longas no fundo do canal).
             O plano do dia é calculado pelo Algoritmo de Otimização, que atribui cais ao maior número possível de autocarros.
             As categorias e as tipologias dos cais ficam guardadas neste browser; nada altera a operação nem a base de dados.
+        </p>
+        <p>
+            A planta segue o piso 0 do terminal.
+            Só os cais operacionais entram na simulação, com os tempos da matriz (entrada → cais, cais → saída e manobra de marcha atrás a @Model.Parametros.VelocidadeFrenteKmH km/h e @Model.Parametros.VelocidadeMarchaAtrasKmH km/h).
+            <a asp-controller="CaisTerminal" asp-action="Index">Configurar os cais operacionais e a matriz de tempos</a>.
         </p>
         <table class="sim-legenda">
             <caption id="sim-legenda-titulo">Atribuição de cais</caption>
@@ -103,7 +109,7 @@
     <div class="sim-grid">
         <section class="sim-panel sim-map">
             <div class="sim-panel-heading"><h2>Terminal · planta esquemática</h2><span id="sim-map-legend"></span></div>
-            <canvas id="sim-canvas" width="1100" height="500" aria-label="Planta esquemática do terminal: cais 1 a 17 disponíveis para a simulação"></canvas>
+            <canvas id="sim-canvas" width="1100" height="500" aria-label="Planta esquemática do piso 0 do terminal: cais de embarque C1 a C8 e estacionamento P1 a P30; os operacionais são @Model.Codigos(Model.Operacionais)"></canvas>
             <div id="sim-summary" class="sim-summary"></div>
             <div id="sim-inspector" class="sim-inspector" role="status">Selecione um cais no mapa para ver os detalhes.</div>
             <div id="sim-conflicts" class="sim-conflicts" role="status"></div>
@@ -111,18 +117,31 @@
             <div class="sim-panel-heading"><h2>Despacho · carro fora do plano</h2></div>
             <p>Acrescenta um autocarro que não está no plano do dia e volta a otimizar com o Algoritmo de Otimização; os autocarros já atracados mantêm o cais.</p>
             <form id="sim-dispatch-form" class="sim-dispatch-form">
-                <label>ID / Matrícula <input id="sim-dispatch-id" type="text" placeholder="BUS-001" /></label>
-                <label>
-                    Zona
-                    <select id="sim-dispatch-zone"></select>
-                </label>
-                <label>Chegada <input id="sim-dispatch-arrival" type="time" step="1" value="10:00:00" /></label>
-                <label>Partida <input id="sim-dispatch-departure" type="time" step="1" value="10:20:00" /></label>
-                <div class="sim-dispatch-actions">
-                    <button id="sim-dispatch-send" type="submit">Adicionar ao plano</button>
-                    <button id="sim-dispatch-dock" type="button">Marcar atracado</button>
-                    <button id="sim-dispatch-leave" type="button">Marcar partida</button>
+                <div class="sim-dispatch-linha">
+                    <label class="sim-dispatch-id">ID / Matrícula <input id="sim-dispatch-id" type="text" placeholder="BUS-001" /></label>
+                    <label class="sim-dispatch-zona">Zona <select id="sim-dispatch-zone"></select></label>
+                    <div class="sim-dispatch-hora">
+                        <label for="sim-dispatch-arrival">Chegada</label>
+                        <ejs-timepicker id="sim-dispatch-arrival" value="@DateTime.Today.AddHours(10)" format="HH:mm:ss" step="5" placeholder="hh:mm:ss" showClearButton="false"></ejs-timepicker>
+                    </div>
+                    <div class="sim-dispatch-hora">
+                        <label for="sim-dispatch-departure">Partida</label>
+                        <ejs-timepicker id="sim-dispatch-departure" value="@DateTime.Today.AddHours(10).AddMinutes(20)" format="HH:mm:ss" step="5" placeholder="hh:mm:ss" showClearButton="false"></ejs-timepicker>
+                    </div>
                 </div>
+                <div class="sim-dispatch-actions">
+                    <button id="sim-dispatch-send" type="submit"><i class="bi bi-plus-lg"></i> Adicionar ao plano</button>
+                    <button id="sim-dispatch-dock" type="button"><i class="bi bi-p-circle"></i> Marcar atracado</button>
+                    <button id="sim-dispatch-leave" type="button"><i class="bi bi-box-arrow-right"></i> Marcar partida</button>
+                </div>
+                <dl class="sim-dispatch-ajuda">
+                    <dt>Adicionar ao plano</dt>
+                    <dd>Cria um carro com o ID, a zona e as horas indicadas e volta a correr o Algoritmo de Otimização para lhe encontrar cais. Os carros já atracados não mudam de cais; se o terminal estiver cheio nessa janela, fica sem cais e é registado nos eventos.</dd>
+                    <dt>Marcar atracado</dt>
+                    <dd>Fixa o autocarro com este ID no cais que lhe foi atribuído: ao replanear, o algoritmo já não o muda de lugar. Clicar num cais ocupado na planta preenche o ID.</dd>
+                    <dt>Marcar partida</dt>
+                    <dd>Dá o autocarro com este ID como saído à hora simulada atual: liberta o cais nesse instante (antes da hora prevista, se for o caso). Só funciona se o autocarro já tiver chegado e ainda não tiver partido.</dd>
+                </dl>
             </form>
 
             <div class="sim-panel-heading sim-sub-heading"><h3>Eventos do algoritmo</h3><button id="sim-events-clear" type="button">Limpar</button></div>
@@ -143,7 +162,7 @@
     </div>
     <section class="sim-panel sim-kpis">
         <div class="sim-panel-heading"><h2>Indicadores de desempenho · plano do dia</h2><span id="sim-kpi-nota"></span></div>
-        <p>Calculados sobre o plano em vigor e o modelo de circulação da simulação (fila indiana, velocidade constante); não são medições reais. Mudam com o zonamento, as categorias e os carros fora do plano.</p>
+        <p>Calculados sobre o plano em vigor e o modelo de circulação da simulação (fila indiana e tempos da matriz: entrada → cais, cais → saída e marcha atrás); não são medições reais. Mudam com o zonamento, as categorias e os carros fora do plano.</p>
         <div id="sim-kpis" class="sim-kpi-grupos"></div>
         <div class="sim-panel-heading sim-sub-heading"><h3>Entradas por hora</h3><span>altura = veículos que entram · traço = ocupação máxima dos cais nessa hora · vermelho = ocupação acima de 90 %</span></div>
         <div id="sim-kpi-horas" class="sim-kpi-horas" role="img" aria-label="Entradas e ocupação máxima por hora"></div>
@@ -167,6 +186,7 @@
 </div>
 
 @section Scripts {
+    <script>window.TERMINAL = @Json.Serialize(Model.ParaDto());</script>
     <script src="~/js/simulacao-planeador.js" asp-append-version="true"></script>
     <script src="~/js/simulacao-planta.js" asp-append-version="true"></script>
     <script src="~/js/simulacao-indicadores.js" asp-append-version="true"></script>

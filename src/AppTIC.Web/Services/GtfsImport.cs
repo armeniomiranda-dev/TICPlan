@@ -9,7 +9,11 @@ namespace AppTIC.Web.Services;
 public record GtfsParagem(string StopId, string Nome, decimal? Latitude, decimal? Longitude);
 public record GtfsRota(string RouteId, string? Linha, string? Designacao);
 
-/// <summary>Viagem que passa no TIC. DiasDesvio &gt; 0 quando a hora no TIC é ≥ 24:00 (passa no TIC no dia seguinte ao dia de serviço).</summary>
+/// <summary>
+/// Viagem que passa no TIC. DiasDesvio &gt; 0 quando a chegada ao TIC (ou, sem chegada, a partida) é ≥ 24:00: o dia da
+/// circulação é o dia da chegada ao TIC. Quando chega antes e parte depois da meia-noite, o dia é o da chegada e a partida
+/// (hora menor que a chegada) fica no dia seguinte, como no resto da aplicação.
+/// </summary>
 public record GtfsViagem(string TripId, string RouteId, string ServiceId, IReadOnlyList<string> Paragens,
     TimeOnly? Chegada, TimeOnly? Partida, int DiasDesvio);
 
@@ -51,7 +55,7 @@ public record GtfsImportResultado(int ImportacaoId, int ParagensNovas, int Parag
 /// Paragem ↔ stop_id (Código); Circulação ↔ trip_id (ID de viagem). Volta a importar atualiza os existentes.
 /// Cada importação fica registada como um lote (<see cref="Importacao"/>): as circulações ficam com o Id do lote.
 /// </summary>
-public class GtfsImportService(ApplicationDbContext db, GtfsFeedService gtfs, IActivityLog log)
+public class GtfsImportService(ApplicationDbContext db, GtfsFeedService gtfs, PlanoOperacaoService planos, IActivityLog log)
 {
     private const int MaxCodigo = 50;
 
@@ -65,7 +69,9 @@ public class GtfsImportService(ApplicationDbContext db, GtfsFeedService gtfs, IA
         return await Task.Run(() => Ler(path, tic), ct);
     }
 
-    public async Task<GtfsImportPreview> PreverAsync(GtfsFeed feed, GtfsDadosImportacao dados, DateOnly inicio, DateOnly fim, CancellationToken ct = default)
+    /// <param name="planoIds">Planos existentes onde a importação vai cair (vazio = plano novo, por substituição).</param>
+    public async Task<GtfsImportPreview> PreverAsync(GtfsFeed feed, GtfsDadosImportacao dados, DateOnly inicio, DateOnly fim, IReadOnlyCollection<int> planoIds,
+        CancellationToken ct = default)
     {
         var codigos = dados.Paragens.Keys.ToList();
         var existentes = await db.Paragens.Where(p => p.OwnerId == feed.OwnerId && codigos.Contains(p.Codigo)).ToDictionaryAsync(p => p.Codigo, ct);
@@ -77,7 +83,7 @@ public class GtfsImportService(ApplicationDbContext db, GtfsFeedService gtfs, IA
             else iguais++;
         }
 
-        var circulacoes = await CirculacoesExistentes(feed.OwnerId, dados, ct);
+        var circulacoes = await CirculacoesExistentes(feed.OwnerId, dados, planoIds, ct);
         var conflitos = new List<string>();
         var rotas = dados.Viagens.GroupBy(v => v.RouteId).Select(g =>
         {
@@ -97,9 +103,12 @@ public class GtfsImportService(ApplicationDbContext db, GtfsFeedService gtfs, IA
         return new GtfsImportPreview(novas, atualizar, iguais, rotas, conflitos, dados.Avisos, inicio, fim, dias);
     }
 
+    /// <param name="destino">Plano de operação: substituir o plano do ano ou importar para o plano selecionado
+    /// (ignorado na reimportação de um lote que já tem plano: fica no mesmo plano).</param>
     /// <param name="importacaoId">Lote a atualizar (reimportação); null cria um lote novo.</param>
+    /// <remarks>O intervalo é limitado ao ano do plano (1 jan – 31 dez), contado pelo dia de chegada ao TIC.</remarks>
     public async Task<GtfsImportResultado> ImportarAsync(GtfsFeed feed, GtfsDadosImportacao dados, ISet<string> routeIds,
-        DateOnly inicio, DateOnly fim, int? importacaoId = null, CancellationToken ct = default)
+        DateOnly inicio, DateOnly fim, DestinoPlano destino, int? importacaoId = null, CancellationToken ct = default)
     {
         var lote = importacaoId is null ? null
             : await db.Importacoes.FirstOrDefaultAsync(i => i.Id == importacaoId && i.Origem == ImportacaoOrigem.Gtfs && i.GtfsFeedId == feed.Id, ct)
@@ -108,16 +117,29 @@ public class GtfsImportService(ApplicationDbContext db, GtfsFeedService gtfs, IA
         var tic = gtfs.ParagensTic(operador).ToHashSet(StringComparer.Ordinal);
         var hoje = DateOnly.FromDateTime(DateTime.Today);
         var viagens = dados.Viagens.Where(v => routeIds.Contains(v.RouteId)).ToList();
-        var circulacoes = await CirculacoesExistentes(feed.OwnerId, dados, ct);
-        var aImportar = viagens.Where(v => Estado(feed, v, circulacoes, out _) is not false).ToList();
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
+
+        // Plano de operação e truncagem do calendário ao ano do plano.
+        // O plano é do operador do feed (ou do seu grupo).
+        var titular = PlanoOperacao.Titular(operador);
+        var plano = await planos.ResolverAsync(lote?.PlanoOperacaoId is { } planoLote
+                ? new DestinoPlano(ModoPlano.ImportarNoSelecionado, 0, planoLote) : destino,
+            titular, $"importação GTFS do feed \"{feed.Nome}\"", ct);
+        (inicio, fim) = PlanoOperacaoService.LimitarAoAno(plano.Ano, inicio, fim);
+        if (fim < inicio)
+            throw new InvalidDataException($"O intervalo escolhido não tem dias no ano {plano.Ano} do plano {plano.Codigo}.");
+
+        var circulacoes = await CirculacoesExistentes(feed.OwnerId, dados, [plano.Id], ct);
+        var aImportar = viagens.Where(v => Estado(feed, v, circulacoes, out _) is not false).ToList();
 
         if (lote is null)
         {
             lote = new Importacao { OwnerId = feed.OwnerId, Origem = ImportacaoOrigem.Gtfs, GtfsFeedId = feed.Id, Nome = feed.Nome };
             db.Importacoes.Add(lote);
         }
+        lote.PlanoOperacao = plano;
+        lote.AnoPlano = plano.Ano;
 
         // 1) Paragens usadas pelas viagens importadas
         var codigos = aImportar.SelectMany(v => v.Paragens).Distinct().ToList();
@@ -144,7 +166,10 @@ public class GtfsImportService(ApplicationDbContext db, GtfsFeedService gtfs, IA
         var idsAtualizar = aImportar.Where(v => circulacoes.ContainsKey(v.TripId)).Select(v => circulacoes[v.TripId].Id).ToList();
         await db.CirculacaoHorariosTic.Where(h => idsAtualizar.Contains(h.CirculacaoId)).LoadAsync(ct);
         await db.Percursos.Where(p => idsAtualizar.Contains(p.CirculacaoId)).ExecuteDeleteAsync(ct);
-        await db.CirculacaoDias.Where(d => idsAtualizar.Contains(d.CirculacaoId) && d.Data >= inicio && d.Data <= fim).ExecuteDeleteAsync(ct);
+        // (e os dias fora do ano do plano: o calendário de um plano fica sempre entre 1 jan e 31 dez)
+        var (jan1, dez31) = (PlanoOperacao.InicioAno(plano.Ano), PlanoOperacao.FimAno(plano.Ano));
+        await db.CirculacaoDias.Where(d => idsAtualizar.Contains(d.CirculacaoId)
+            && ((d.Data >= inicio && d.Data <= fim) || d.Data < jan1 || d.Data > dez31)).ExecuteDeleteAsync(ct);
 
         // 3) Circulações, percurso e calendário
         int novas = 0, totalDias = 0;
@@ -167,6 +192,7 @@ public class GtfsImportService(ApplicationDbContext db, GtfsFeedService gtfs, IA
             c.Destino = paragens[v.Paragens[^1]];
             c.GtfsFeedId = feed.Id;
             c.Importacao = lote;
+            c.PlanoOperacao = plano;
             // Percurso a partir da paragem do TIC (inclusive).
             var noTic = Math.Max(0, v.Paragens.ToList().FindIndex(tic.Contains));
             c.Percurso = v.Paragens.Skip(noTic).Select((p, i) => new PercursoParagem { Sequencia = i + 1, Paragem = paragens[p] }).ToList();
@@ -197,16 +223,17 @@ public class GtfsImportService(ApplicationDbContext db, GtfsFeedService gtfs, IA
 
         var r = new GtfsImportResultado(lote.Id, paragensNovas, paragensAtualizadas, novas, aImportar.Count - novas, viagens.Count - aImportar.Count, totalDias);
         await log.LogAsync(CategoriaRegisto.Gtfs, "Importação",
-            $"Importação #{lote.Id}{(importacaoId is null ? "" : " (reimportação)")} ({inicio:dd/MM/yyyy}–{fim:dd/MM/yyyy}, {routeIds.Count} rota(s)): paragens {r.ParagensNovas} novas / {r.ParagensAtualizadas} atualizadas; "
+            $"Importação #{lote.Id}{(importacaoId is null ? "" : " (reimportação)")} no plano {plano.Codigo} ({inicio:dd/MM/yyyy}–{fim:dd/MM/yyyy}, {routeIds.Count} rota(s)): paragens {r.ParagensNovas} novas / {r.ParagensAtualizadas} atualizadas; "
             + $"circulações {r.CirculacoesNovas} novas / {r.CirculacoesAtualizadas} atualizadas / {r.Ignoradas} ignoradas (conflito); {r.Dias} dias de calendário.",
             r.Ignoradas > 0 ? NivelRegisto.Aviso : NivelRegisto.Info, feed.Id, feed.OwnerId);
         return r;
     }
 
-    private Task<Dictionary<string, Circulacao>> CirculacoesExistentes(string ownerId, GtfsDadosImportacao dados, CancellationToken ct)
+    /// <summary>Circulações do plano (e as antigas sem plano, que passam para o plano) com os trip_id do feed.</summary>
+    private Task<Dictionary<string, Circulacao>> CirculacoesExistentes(string ownerId, GtfsDadosImportacao dados, IReadOnlyCollection<int> planoIds, CancellationToken ct)
     {
         var ids = dados.Viagens.Select(v => v.TripId).ToList();
-        return db.Circulacoes.Where(c => c.OwnerId == ownerId && ids.Contains(c.ViagemId)).ToDictionaryAsync(c => c.ViagemId, ct);
+        return PlanoOperacaoService.CirculacoesDoPlanoAsync(db.Circulacoes.Where(c => c.OwnerId == ownerId && ids.Contains(c.ViagemId)), planoIds, ct);
     }
 
     /// <summary>null = nova, true = atualiza existente, false = conflito (não importada).</summary>
@@ -291,7 +318,8 @@ public class GtfsImportService(ApplicationDbContext db, GtfsFeedService gtfs, IA
             if (chegada is null && partida is null) partida = Hora(list[noTic[0]].Partida);
             var (hPartida, dPartida) = partida ?? (null, 0);
             var (hChegada, dChegada) = chegada ?? (null, 0);
-            dados.Viagens.Add(new GtfsViagem(tripId, routeId, serviceId, paragens, hChegada, hPartida, partida is not null ? dPartida : dChegada));
+            // O dia da circulação é o da chegada ao TIC: chega às 23:50 e parte às 24:20 → dia de serviço, partida no dia seguinte.
+            dados.Viagens.Add(new GtfsViagem(tripId, routeId, serviceId, paragens, hChegada, hPartida, chegada is not null ? dChegada : dPartida));
         }
 
         LerCalendario(dados, Entry("calendar.txt"), Entry("calendar_dates.txt"));

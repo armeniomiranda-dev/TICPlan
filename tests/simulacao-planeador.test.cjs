@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+require('./terminal-fixture.cjs');
 const { alocar } = require('../src/AppTIC.Web/wwwroot/js/simulacao-planeador.js');
 
 const viagem = (Id, zona, InicioSegundos, FimSegundos) => ({ Id, zona, InicioSegundos, FimSegundos });
@@ -78,14 +79,14 @@ test('zonamento por permanência: categoria pela duração e cais pela distânci
 
     // Regra provisória: a paragem rápida fica no cais mais próximo da saída e a espera no mais distante.
     const resultado = alocar([viagem('r', 'Rapida', 0, 120), viagem('e', 'Espera', 0, 3600)], esquema);
-    assert.equal(resultado.get('r'), 9);
-    assert.equal(resultado.get('e'), 1);
+    assert.equal(resultado.get('r'), 8); // C8, o mais próximo da saída
+    assert.equal(resultado.get('e'), 1); // C1, o mais distante
 });
 
 test('em último recurso usa cais de outra categoria; sem ele fica sem cais', () => {
     const { esquemasPorOmissao } = require('../src/AppTIC.Web/wwwroot/js/simulacao-planeador.js');
     const esquema = esquemasPorOmissao().Permanencia;
     const rapidas = Array.from({ length: 12 }, (_, i) => viagem('r' + String(i).padStart(2, '0'), 'Rapida', 0, 100));
-    assert.equal(alocar(rapidas, esquema).get('r11'), 16);
+    assert.equal(alocar(rapidas, esquema).get('r11'), 12);
     assert.equal(alocar(rapidas, { ...esquema, ultimoRecurso: false }).get('r11'), null);
 });

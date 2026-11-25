@@ -226,6 +226,10 @@ namespace AppTIC.Web.Data.Migrations
                         .HasColumnType("time without time zone")
                         .HasColumnName("partida");
 
+                    b.Property<int?>("PlanoOperacaoId")
+                        .HasColumnType("integer")
+                        .HasColumnName("plano_operacao_id");
+
                     b.Property<int?>("TempoEmbarqueMinutos")
                         .HasColumnType("integer")
                         .HasColumnName("tempo_embarque_minutos");
@@ -260,9 +264,14 @@ namespace AppTIC.Web.Data.Migrations
                     b.HasIndex("OrigemId")
                         .HasDatabaseName("ix_circulacoes_origem_id");
 
-                    b.HasIndex("OwnerId", "ViagemId")
+                    b.HasIndex("PlanoOperacaoId")
+                        .HasDatabaseName("ix_circulacoes_plano_operacao_id");
+
+                    b.HasIndex("OwnerId", "PlanoOperacaoId", "ViagemId")
                         .IsUnique()
-                        .HasDatabaseName("ix_circulacoes_owner_id_viagem_id");
+                        .HasDatabaseName("ix_circulacoes_owner_id_plano_operacao_id_viagem_id");
+
+                    NpgsqlIndexBuilderExtensions.AreNullsDistinct(b.HasIndex("OwnerId", "PlanoOperacaoId", "ViagemId"), false);
 
                     b.ToTable("circulacoes", (string)null);
                 });
@@ -335,6 +344,58 @@ namespace AppTIC.Web.Data.Migrations
                         {
                             t.HasCheckConstraint("ck_circulacao_horarios_tic_periodo", "data_fim >= data_inicio");
                         });
+                });
+
+            modelBuilder.Entity("AppTIC.Web.Models.Domain.ConfiguracaoTerminal", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    b.Property<string>("AliasCais")
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)")
+                        .HasColumnName("alias_cais");
+
+                    b.Property<DateTime>("AtualizadoEm")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("atualizado_em");
+
+                    b.Property<string>("AtualizadoPor")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .HasColumnName("atualizado_por");
+
+                    b.Property<string>("CaisOperacionais")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("cais_operacionais");
+
+                    b.Property<double>("DistanciaEntradaCanalMetros")
+                        .HasColumnType("double precision")
+                        .HasColumnName("distancia_entrada_canal_metros");
+
+                    b.Property<double>("PercursoMarchaAtrasMetros")
+                        .HasColumnType("double precision")
+                        .HasColumnName("percurso_marcha_atras_metros");
+
+                    b.Property<double>("TempoFixoMarchaAtrasSegundos")
+                        .HasColumnType("double precision")
+                        .HasColumnName("tempo_fixo_marcha_atras_segundos");
+
+                    b.Property<double>("VelocidadeFrenteKmH")
+                        .HasColumnType("double precision")
+                        .HasColumnName("velocidade_frente_km_h");
+
+                    b.Property<double>("VelocidadeMarchaAtrasKmH")
+                        .HasColumnType("double precision")
+                        .HasColumnName("velocidade_marcha_atras_km_h");
+
+                    b.HasKey("Id")
+                        .HasName("pk_configuracoes_terminal");
+
+                    b.ToTable("configuracoes_terminal", (string)null);
                 });
 
             modelBuilder.Entity("AppTIC.Web.Models.Domain.Declaracao", b =>
@@ -611,6 +672,10 @@ namespace AppTIC.Web.Data.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<int?>("AnoPlano")
+                        .HasColumnType("integer")
+                        .HasColumnName("ano_plano");
+
                     b.Property<int>("Aplicacoes")
                         .HasColumnType("integer")
                         .HasColumnName("aplicacoes");
@@ -688,6 +753,10 @@ namespace AppTIC.Web.Data.Migrations
                         .HasColumnType("text")
                         .HasColumnName("owner_id");
 
+                    b.Property<int?>("PlanoOperacaoId")
+                        .HasColumnType("integer")
+                        .HasColumnName("plano_operacao_id");
+
                     b.Property<string>("Rotas")
                         .HasColumnType("text")
                         .HasColumnName("rotas");
@@ -709,6 +778,9 @@ namespace AppTIC.Web.Data.Migrations
 
                     b.HasIndex("OwnerId")
                         .HasDatabaseName("ix_importacoes_owner_id");
+
+                    b.HasIndex("PlanoOperacaoId")
+                        .HasDatabaseName("ix_importacoes_plano_operacao_id");
 
                     b.ToTable("importacoes", (string)null);
                 });
@@ -1029,6 +1101,90 @@ namespace AppTIC.Web.Data.Migrations
                     b.ToTable("percursos", (string)null);
                 });
 
+            modelBuilder.Entity("AppTIC.Web.Models.Domain.PlanoOperacao", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("Ano")
+                        .HasColumnType("integer")
+                        .HasColumnName("ano");
+
+                    b.Property<int?>("AnteriorId")
+                        .HasColumnType("integer")
+                        .HasColumnName("anterior_id");
+
+                    b.Property<DateTime?>("ApagadoEm")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("apagado_em");
+
+                    b.Property<string>("ApagadoPor")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .HasColumnName("apagado_por");
+
+                    b.Property<DateTime>("CriadoEm")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("criado_em");
+
+                    b.Property<string>("CriadoPor")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .HasColumnName("criado_por");
+
+                    b.Property<string>("Descricao")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("descricao");
+
+                    b.Property<string>("Estado")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("estado");
+
+                    b.Property<string>("EstadoAntesLixo")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("estado_antes_lixo");
+
+                    b.Property<int>("Numero")
+                        .HasColumnType("integer")
+                        .HasColumnName("numero");
+
+                    b.Property<int>("OperadorId")
+                        .HasColumnType("integer")
+                        .HasColumnName("operador_id");
+
+                    b.Property<DateTime?>("SubstituidoEm")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("substituido_em");
+
+                    b.HasKey("Id")
+                        .HasName("pk_planos_operacao");
+
+                    b.HasIndex("AnteriorId")
+                        .HasDatabaseName("ix_planos_operacao_anterior_id");
+
+                    b.HasIndex("OperadorId")
+                        .HasDatabaseName("ix_planos_operacao_operador_id");
+
+                    b.HasIndex("Ano", "OperadorId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_planos_operacao_ano_operador_em_vigor")
+                        .HasFilter("estado = 'EmVigor'");
+
+                    b.HasIndex("Ano", "OperadorId", "Numero")
+                        .IsUnique()
+                        .HasDatabaseName("ix_planos_operacao_ano_operador_id_numero");
+
+                    b.ToTable("planos_operacao", (string)null);
+                });
+
             modelBuilder.Entity("AppTIC.Web.Models.Domain.RegistoAtividade", b =>
                 {
                     b.Property<long>("Id")
@@ -1317,6 +1473,12 @@ namespace AppTIC.Web.Data.Migrations
                         .IsRequired()
                         .HasConstraintName("fk_circulacoes_users_owner_id");
 
+                    b.HasOne("AppTIC.Web.Models.Domain.PlanoOperacao", "PlanoOperacao")
+                        .WithMany("Circulacoes")
+                        .HasForeignKey("PlanoOperacaoId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_circulacoes_planos_operacao_plano_operacao_id");
+
                     b.Navigation("Declaracao");
 
                     b.Navigation("Destino");
@@ -1330,6 +1492,8 @@ namespace AppTIC.Web.Data.Migrations
                     b.Navigation("Origem");
 
                     b.Navigation("Owner");
+
+                    b.Navigation("PlanoOperacao");
                 });
 
             modelBuilder.Entity("AppTIC.Web.Models.Domain.CirculacaoDia", b =>
@@ -1443,9 +1607,17 @@ namespace AppTIC.Web.Data.Migrations
                         .IsRequired()
                         .HasConstraintName("fk_importacoes_users_owner_id");
 
+                    b.HasOne("AppTIC.Web.Models.Domain.PlanoOperacao", "PlanoOperacao")
+                        .WithMany("Importacoes")
+                        .HasForeignKey("PlanoOperacaoId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_importacoes_planos_operacao_plano_operacao_id");
+
                     b.Navigation("GtfsFeed");
 
                     b.Navigation("Owner");
+
+                    b.Navigation("PlanoOperacao");
                 });
 
             modelBuilder.Entity("AppTIC.Web.Models.Domain.Operador", b =>
@@ -1556,6 +1728,26 @@ namespace AppTIC.Web.Data.Migrations
                     b.Navigation("Circulacao");
 
                     b.Navigation("Paragem");
+                });
+
+            modelBuilder.Entity("AppTIC.Web.Models.Domain.PlanoOperacao", b =>
+                {
+                    b.HasOne("AppTIC.Web.Models.Domain.PlanoOperacao", "Anterior")
+                        .WithMany()
+                        .HasForeignKey("AnteriorId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("fk_planos_operacao_planos_operacao_anterior_id");
+
+                    b.HasOne("AppTIC.Web.Models.Domain.Operador", "Operador")
+                        .WithMany()
+                        .HasForeignKey("OperadorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_planos_operacao_operadores_operador_id");
+
+                    b.Navigation("Anterior");
+
+                    b.Navigation("Operador");
                 });
 
             modelBuilder.Entity("AppTIC.Web.Models.Domain.RegistoAtividade", b =>
@@ -1677,6 +1869,13 @@ namespace AppTIC.Web.Data.Migrations
             modelBuilder.Entity("AppTIC.Web.Models.Domain.PedidoAlteracao", b =>
                 {
                     b.Navigation("Dias");
+                });
+
+            modelBuilder.Entity("AppTIC.Web.Models.Domain.PlanoOperacao", b =>
+                {
+                    b.Navigation("Circulacoes");
+
+                    b.Navigation("Importacoes");
                 });
 #pragma warning restore 612, 618
         }

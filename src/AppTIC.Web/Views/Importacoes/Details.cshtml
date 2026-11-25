@@ -46,6 +46,22 @@
 <div class="card mb-3">
     <div class="card-body row g-2 small">
         <div class="col-md-3"><span class="text-muted">Nome</span><br />@imp.Nome</div>
+        <div class="col-md-3"><span class="text-muted">Plano de operação</span><br />
+            @if (imp.PlanoOperacao is { } plano)
+            {
+                <a asp-controller="PlanosOperacao" asp-action="Details" asp-route-id="@plano.Id">@plano.Codigo</a>
+                <span class="badge plano-@plano.Estado">@plano.Estado.DisplayName()</span>
+            }
+            else if (imp.AnoPlano is { } anoPlano)
+            {
+                <a asp-controller="PlanosOperacao" asp-action="Index" asp-route-ano="@anoPlano">Planos de @anoPlano</a>
+                <span class="text-muted">(um por operador/grupo)</span>
+            }
+            else
+            {
+                <span>– (escolhido ao aplicar)</span>
+            }
+        </div>
         @if (excel)
         {
             <div class="col-md-3"><span class="text-muted">Ficheiro</span><br />@imp.NomeFicheiro (@((imp.TamanhoBytes / 1024d).ToString("N0")) kB)</div>
@@ -156,7 +172,14 @@
         </div>
     }
 
-    <form method="post" asp-action="Aplicar" asp-route-id="@imp.Id" class="card mb-4" onsubmit="this.querySelector('button[type=submit]').disabled = true">
+    var destino = Model.Destino!;
+    <form method="get" asp-action="Details" asp-route-id="@imp.Id">
+        @if (Model.FeedId is not null) { <input type="hidden" name="feedId" value="@Model.FeedId" /> }
+        <partial name="_DestinoPlano" model="destino" />
+    </form>
+    <form method="post" asp-action="Aplicar" asp-route-id="@imp.Id" class="card mb-4"
+          onsubmit="@(destino.Confirmacao is { } conf ? $"if (!confirm('{conf}')) return false; " : "")this.querySelector('button[type=submit]').disabled = true">
+        <partial name="_DestinoPlanoHidden" model="destino" />
         <table class="table table-sm table-hover mb-0 small align-middle">
             <thead>
                 <tr>
@@ -179,8 +202,9 @@
             </tbody>
         </table>
         <div class="card-footer d-flex flex-wrap align-items-center gap-3">
-            <button type="submit" class="btn btn-primary" @(pv.Novas + pv.Atualizar == 0 ? "disabled" : "")>
+            <button type="submit" class="btn btn-primary" @(pv.Novas + pv.Atualizar == 0 || false ? "disabled" : "")>
                 <i class="bi bi-box-arrow-in-down"></i> @(imp.AplicadaEm is null ? "Aplicar importação" : pendente ? "Aplicar o ficheiro novo" : "Voltar a importar")
+                (@destino.Resumo)
             </button>
             @if (pv.Ausentes > 0)
             {
@@ -197,6 +221,7 @@
 
     <h2 class="h5"><i class="bi bi-arrow-left-right"></i> Comparação com o GTFS</h2>
     <form method="get" asp-action="Details" asp-route-id="@imp.Id" class="row g-2 align-items-end small mb-2">
+        <partial name="_DestinoPlanoHidden" model="destino" />
         <div class="col-md-6">
             <label class="form-label" for="feedId">Feed GTFS (filtrado TIC) a comparar</label>
             <select class="form-select form-select-sm" id="feedId" name="feedId" onchange="this.form.submit()">

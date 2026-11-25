@@ -15,7 +15,7 @@ public record GtfsFeedRow(int Id, string Nome, string? Operador, string Ficheiro
     DateTime? DataInicio, DateTime? DataFim, int NumRotas, int NumViagens, int NumViagensTic, DateTime CriadoEm, string? Dono);
 
 public record ImportacaoRow(int Id, string Origem, string Nome, string? Fonte, string Estado, DateTime? DataInicio, DateTime? DataFim,
-    int Circulacoes, int Aplicacoes, DateTime? AplicadaEm, DateTime CriadoEm, string? Dono);
+    int Circulacoes, int Aplicacoes, DateTime? AplicadaEm, DateTime CriadoEm, string? Dono, string? Plano = null, int? PlanoId = null, int? AnoPlano = null);
 
 /// <summary>Lote de importação de um feed GTFS (lista na página de importação do feed).</summary>
 public record ImportacaoResumo(int Id, DateTime? AplicadaEm, DateOnly? DataInicio, DateOnly? DataFim, int Circulacoes);
@@ -30,6 +30,9 @@ public static class DateOnlyExtensions
 {
     public static DateTime? ToDateTime(this DateOnly? d) => d?.ToDateTime(TimeOnly.MinValue);
 }
+
+/// <summary>Pedido pendente na análise de encaixe da lista de pedidos (Admin).</summary>
+public record PedidoPendenteRow(int Id, string Tipo, string ViagemId, string Operador, string Chegada, string Partida);
 
 public record PedidoRow(int Id, string Tipo, int? CirculacaoId, string ViagemId, string Operador, string Descricao, string Estado,
     string? PedidoPor, DateTime CriadoEm, DateTime? RespondidoEm);
@@ -54,3 +57,10 @@ public record DeclaracaoAnoCirculacaoRow(int DeclaracaoId, string Codigo, int An
 
 /// <summary>Opção da lista de circulações a associar a uma declaração (agrupadas pela declaração atual).</summary>
 public record CirculacaoOpcao(int Value, string Text, string Grupo);
+
+/// <summary>Plano de operação com contagens (lista de planos e caixote de lixo).</summary>
+public record PlanoResumo(AppTIC.Web.Models.Domain.PlanoOperacao Plano, int Circulacoes, int Operadores, int Importacoes);
+
+/// <summary>Importação de um plano de operação.</summary>
+public record ImportacaoResumoPlano(int Id, AppTIC.Web.Models.Domain.ImportacaoOrigem Origem, string Nome, string? Fonte,
+    DateOnly? DataInicio, DateOnly? DataFim, DateTime? AplicadaEm, int Circulacoes);

@@ -30,6 +30,8 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
     public DbSet<CirculacaoHorarioTic> CirculacaoHorariosTic => Set<CirculacaoHorarioTic>();
     public DbSet<GtfsFeed> GtfsFeeds => Set<GtfsFeed>();
     public DbSet<Importacao> Importacoes => Set<Importacao>();
+    public DbSet<PlanoOperacao> PlanosOperacao => Set<PlanoOperacao>();
+    public DbSet<ConfiguracaoTerminal> ConfiguracoesTerminal => Set<ConfiguracaoTerminal>();
     public DbSet<RegistoAtividade> Registos => Set<RegistoAtividade>();
     public DbSet<PedidoAlteracao> PedidosAlteracao => Set<PedidoAlteracao>();
     public DbSet<Declaracao> Declaracoes => Set<Declaracao>();
@@ -92,7 +94,9 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
 
         b.Entity<Circulacao>(e =>
         {
-            e.HasIndex(x => new { x.OwnerId, x.ViagemId }).IsUnique();
+            // O mesmo ID de viagem pode existir em planos de anos diferentes (e uma vez sem plano).
+            e.HasIndex(x => new { x.OwnerId, x.PlanoOperacaoId, x.ViagemId }).IsUnique().AreNullsDistinct(false);
+            e.HasOne(x => x.PlanoOperacao).WithMany(p => p.Circulacoes).HasForeignKey(x => x.PlanoOperacaoId).OnDelete(DeleteBehavior.Restrict);
             e.Property(x => x.Ambito).HasConversion<string>().HasMaxLength(30);
             e.Property(x => x.Categoria).HasConversion<string>().HasMaxLength(30);
             e.HasOne(x => x.Operador).WithMany(o => o.Circulacoes).HasForeignKey(x => x.OperadorId).OnDelete(DeleteBehavior.Restrict);
@@ -110,6 +114,20 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
             e.Property(x => x.Origem).HasConversion<string>().HasMaxLength(10);
             e.Property(x => x.Estado).HasConversion<string>().HasMaxLength(20);
             e.HasOne(x => x.GtfsFeed).WithMany().HasForeignKey(x => x.GtfsFeedId).OnDelete(DeleteBehavior.SetNull);
+            e.HasOne(x => x.PlanoOperacao).WithMany(p => p.Importacoes).HasForeignKey(x => x.PlanoOperacaoId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        b.Entity<PlanoOperacao>(e =>
+        {
+            e.ToTable("planos_operacao");
+            e.HasIndex(x => new { x.Ano, x.OperadorId, x.Numero }).IsUnique();
+            // No máximo um plano em vigor por ano e operador/grupo.
+            e.HasIndex(x => new { x.Ano, x.OperadorId }).IsUnique().HasFilter("estado = 'EmVigor'").HasDatabaseName("ix_planos_operacao_ano_operador_em_vigor");
+            e.HasOne(x => x.Operador).WithMany().HasForeignKey(x => x.OperadorId).OnDelete(DeleteBehavior.Restrict);
+            e.Ignore(x => x.Codigo);
+            e.Property(x => x.Estado).HasConversion<string>().HasMaxLength(20);
+            e.Property(x => x.EstadoAntesLixo).HasConversion<string>().HasMaxLength(20);
+            e.HasOne(x => x.Anterior).WithMany().HasForeignKey(x => x.AnteriorId).OnDelete(DeleteBehavior.SetNull);
         });
 
         b.Entity<CirculacaoDia>(e =>
@@ -117,7 +135,8 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
             e.HasKey(x => new { x.CirculacaoId, x.Data });
             e.HasIndex(x => x.Data);
             e.HasOne(x => x.Circulacao).WithMany(c => c.Dias).HasForeignKey(x => x.CirculacaoId).OnDelete(DeleteBehavior.Cascade);
-            e.HasQueryFilter(x => _isAdmin || x.Circulacao!.OperadorId == _operadorId || x.Circulacao.Operador!.GrupoId == _operadorId);
+            e.HasQueryFilter(x => (_isAdmin || x.Circulacao!.OperadorId == _operadorId || x.Circulacao.Operador!.GrupoId == _operadorId)
+                && (x.Circulacao!.PlanoOperacaoId == null || x.Circulacao.PlanoOperacao!.Estado == EstadoPlano.EmVigor));
         });
 
         b.Entity<PercursoParagem>(e =>
@@ -125,7 +144,8 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
             e.HasKey(x => new { x.CirculacaoId, x.Sequencia });
             e.HasOne(x => x.Circulacao).WithMany(c => c.Percurso).HasForeignKey(x => x.CirculacaoId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne(x => x.Paragem).WithMany().HasForeignKey(x => x.ParagemId).OnDelete(DeleteBehavior.Restrict);
-            e.HasQueryFilter(x => _isAdmin || x.Circulacao!.OperadorId == _operadorId || x.Circulacao.Operador!.GrupoId == _operadorId);
+            e.HasQueryFilter(x => (_isAdmin || x.Circulacao!.OperadorId == _operadorId || x.Circulacao.Operador!.GrupoId == _operadorId)
+                && (x.Circulacao!.PlanoOperacaoId == null || x.Circulacao.PlanoOperacao!.Estado == EstadoPlano.EmVigor));
         });
 
         b.Entity<CirculacaoHorarioTic>(e =>
@@ -134,7 +154,8 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
             e.HasIndex(x => new { x.CirculacaoId, x.DataInicio });
             e.Property(x => x.Origem).HasConversion<string>().HasMaxLength(10);
             e.HasOne(x => x.Circulacao).WithMany(c => c.HorariosTic).HasForeignKey(x => x.CirculacaoId).OnDelete(DeleteBehavior.Cascade);
-            e.HasQueryFilter(x => _isAdmin || x.Circulacao!.OperadorId == _operadorId || x.Circulacao.Operador!.GrupoId == _operadorId);
+            e.HasQueryFilter(x => (_isAdmin || x.Circulacao!.OperadorId == _operadorId || x.Circulacao.Operador!.GrupoId == _operadorId)
+                && (x.Circulacao!.PlanoOperacaoId == null || x.Circulacao.PlanoOperacao!.Estado == EstadoPlano.EmVigor));
         });
 
         b.Entity<GtfsFeed>(e =>
@@ -181,7 +202,10 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
         // Os utilizadores (não Admin) veem a informação do seu operador, seja qual for o login que a criou:
         // estes filtros substituem o filtro por dono acima. Os registos de atividade continuam por login.
         b.Entity<Operador>().HasQueryFilter(x => _isAdmin || x.Id == _operadorId || x.GrupoId == _operadorId);
-        b.Entity<Circulacao>().HasQueryFilter(x => _isAdmin || x.OperadorId == _operadorId || x.Operador!.GrupoId == _operadorId);
+        // Circulações de planos substituídos ou no lixo deixam de ser visíveis (também para o Admin); a gestão dos
+        // planos usa IgnoreQueryFilters.
+        b.Entity<Circulacao>().HasQueryFilter(x => (_isAdmin || x.OperadorId == _operadorId || x.Operador!.GrupoId == _operadorId)
+            && (x.PlanoOperacaoId == null || x.PlanoOperacao!.Estado == EstadoPlano.EmVigor));
         b.Entity<GtfsFeed>().HasQueryFilter(x => _isAdmin || x.OperadorId == _operadorId || x.Operador!.GrupoId == _operadorId);
         // Paragens: as usadas nas circulações do operador (origem, destino ou percurso).
         b.Entity<Paragem>().HasQueryFilter(x => _isAdmin

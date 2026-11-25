@@ -1,5 +1,6 @@
 // Página Tempo real: liga a tabela única de passagens por Campanhã ao mapa (tempo-real-mapa.js).
-//  - filtro por tipo de serviço (autocarro / comboio / metro), guardado na sessão do browser;
+//  - separadores por tipo de serviço (autocarro / autocarros TIC / comboio / metro) e filtros (texto, operador, movimento,
+//    estado, esconder passados), guardados na sessão do browser;
 //  - clique numa linha isola o veículo no mapa (e mostra o rasto de 10 min); clique num veículo no mapa marca a linha;
 //  - a cada 10 s troca a tabela pela versão nova do servidor sem recarregar (o mapa mantém zoom e seleção).
 (function () {
@@ -29,19 +30,84 @@
     cbRastos.checked = mapa.rastosVisiveis;
     cbRastos.addEventListener('change', () => mapa.mostrarRastos(cbRastos.checked));
 
-    // ---- Filtro por tipo de serviço ----
+    // ---- Separadores (tipo de serviço / Autocarros TIC) e filtros da tabela ----
+    // "tic" = autocarros que param no terminal (FlixBus no TIC, RNE, STCP na paragem TIC3).
+    const doSeparador = (tr, t) => t === 'todos' || (t === 'tic' ? tr.dataset.tic === '1' : tr.dataset.tipo === t);
+
+    const CHAVE_FILTROS = 'tempoReal.filtros';
+    const campos = {
+        texto: $('filtro-texto'), operador: $('filtro-operador'), movimento: $('filtro-movimento'),
+        estado: $('filtro-estado'), passados: $('filtro-esconder-passados')
+    };
+    try {
+        const f = JSON.parse(ler(CHAVE_FILTROS) || '{}');
+        campos.texto.value = f.texto ?? '';
+        campos.operador.value = f.operador ?? '';
+        campos.movimento.value = f.movimento ?? '';
+        campos.estado.value = f.estado ?? '';
+        campos.passados.checked = !!f.passados;
+    } catch { }
+
+    function filtros() {
+        return {
+            texto: campos.texto.value.trim().toLowerCase(), operador: campos.operador.value,
+            movimento: campos.movimento.value, estado: campos.estado.value, passados: campos.passados.checked
+        };
+    }
+
+    function passaFiltros(tr, f) {
+        const d = tr.dataset;
+        if (f.operador && d.operador !== f.operador) return false;
+        // Uma passagem (chega e parte) conta como chegada e como partida.
+        if (f.movimento && d.movimento !== f.movimento && d.movimento !== 'Passagem') return false;
+        if (f.passados && d.passada === '1') return false;
+        switch (f.estado) {
+            case '': break;
+            case 'ahoras': if (d.estado !== 'ahoras' && d.estado !== 'adiantado') return false; break;
+            case 'temporeal': if (d.temporeal !== '1') return false; break;
+            default: if (d.estado !== f.estado) return false;
+        }
+        if (f.texto && !f.texto.split(/\s+/).every(p => (d.pesquisa || '').includes(p))) return false;
+        return true;
+    }
+
     function aplicarTipo() {
-        const corpo = $('tempo-real-tabelas');
-        for (const tr of corpo.querySelectorAll('tr.linha-passagem'))
-            tr.classList.toggle('d-none', tipo !== 'todos' && tr.dataset.tipo !== tipo);
+        const f = filtros();
+        const linhas = [...$('tempo-real-tabelas').querySelectorAll('tr.linha-passagem')];
+        const filtradas = linhas.filter(tr => passaFiltros(tr, f));
+        const passam = new Set(filtradas);
+        let visiveis = 0;
+        for (const tr of linhas) {
+            const mostrar = doSeparador(tr, tipo) && passam.has(tr);
+            tr.classList.toggle('d-none', !mostrar);
+            if (mostrar) visiveis++;
+        }
         for (const b of document.querySelectorAll('#filtro-tipo [data-tipo]')) {
             b.classList.toggle('active', b.dataset.tipo === tipo);
             b.setAttribute('aria-pressed', b.dataset.tipo === tipo);
         }
-        const contagens = Object.fromEntries((corpo.dataset.contagens || '').split(',').filter(Boolean).map(x => x.split(':')));
+        // Contagens de cada separador já com os filtros aplicados.
         for (const e of document.querySelectorAll('[data-contagem]'))
-            e.textContent = e.dataset.contagem === 'todos' ? (corpo.dataset.total ?? '') : (contagens[e.dataset.contagem] ?? '0');
+            e.textContent = filtradas.filter(tr => doSeparador(tr, e.dataset.contagem)).length;
+        const comFiltros = !!(f.texto || f.operador || f.movimento || f.estado || f.passados);
+        $('filtro-resumo').textContent = linhas.length ? `${visiveis} de ${linhas.length} passagens` : '';
+        $('filtro-limpar').classList.toggle('d-none', !comFiltros);
+        $('tempo-real-vazio').classList.toggle('d-none', !(linhas.length && visiveis === 0));
     }
+
+    function filtrosAlterados() {
+        gravar(CHAVE_FILTROS, JSON.stringify(filtros()));
+        aplicarTipo();
+    }
+    campos.texto.addEventListener('input', filtrosAlterados);
+    for (const c of [campos.operador, campos.movimento, campos.estado, campos.passados])
+        c.addEventListener('change', filtrosAlterados);
+    $('filtro-limpar').addEventListener('click', () => {
+        campos.texto.value = campos.operador.value = campos.movimento.value = campos.estado.value = '';
+        campos.passados.checked = false;
+        filtrosAlterados();
+    });
+
     document.querySelectorAll('#filtro-tipo [data-tipo]').forEach(b => b.addEventListener('click', () => {
         tipo = b.dataset.tipo;
         gravar(CHAVE_TIPO, tipo);
@@ -58,7 +124,9 @@
     function descrever(tr) {
         if (!tr) return null;
         const c = tr.cells;
-        return `${c[3].textContent.trim()} ${c[4].textContent.trim()} · ${c[5].textContent.trim()} · ${c[6].textContent.trim().replace(/\s+/g, ' ')} · ${c[1].textContent.trim()}`;
+        // Colunas: 0 Data, 1 Prevista, 2 Estimada, 3 Em, 4 Serviço, 5 Linha, 6 Origem → Destino, 7 Paragem, 8 Estado.
+        const t = i => c[i].textContent.trim().replace(/\s+/g, ' ');
+        return `${t(4)} ${t(5)} · ${t(6)} · ${t(7)} · ${t(0)} ${t(2)}`;
     }
 
     function marcarLinha(chave, rolar) {

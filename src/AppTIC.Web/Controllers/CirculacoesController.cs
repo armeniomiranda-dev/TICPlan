@@ -10,14 +10,22 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AppTIC.Web.Controllers;
 
-public class CirculacoesController(ApplicationDbContext db, ICurrentUser currentUser, IActivityLog log, GtfsFeedService gtfs,
+public class CirculacoesController(ApplicationDbContext db, ICurrentUser currentUser, IActivityLog log, GtfsFeedService gtfs, PlanoOperacaoService planos,
     NumeracaoService numeracao) : Controller
 {
-    public async Task<IActionResult> Index(int? operadorId = null, int? importacaoId = null)
+    public async Task<IActionResult> Index(int? operadorId = null, int? importacaoId = null, int? planoId = null, int? anoPlano = null)
     {
+        ViewBag.AnoPlano = anoPlano;
         var query = db.Circulacoes.AsQueryable();
         if (operadorId is not null) query = query.Where(c => c.OperadorId == operadorId);
         if (importacaoId is not null) query = query.Where(c => c.ImportacaoId == importacaoId);
+        if (planoId is not null)
+        {
+            query = query.Where(c => c.PlanoOperacaoId == planoId);
+            ViewBag.Plano = await db.PlanosOperacao.FindAsync(planoId);
+        }
+        // Plano geral do ano: as circulações dos planos em vigor desse ano (os outros já estão escondidos pelo filtro global).
+        if (anoPlano is not null) query = query.Where(c => c.PlanoOperacaoId != null && c.PlanoOperacao!.Ano == anoPlano);
         ViewBag.ImportacaoId = importacaoId;
 
         var isAdmin = currentUser.IsAdmin;
@@ -35,6 +43,24 @@ public class CirculacoesController(ApplicationDbContext db, ICurrentUser current
             c.Ambito?.DisplayName(), c.Origem, c.Destino, c.Chegada?.ToString("HH:mm"), c.Partida?.ToString("HH:mm"),
             c.NumDias, c.Primeiro.ToDateTime(), c.Ultimo.ToDateTime(), c.AutorizacaoValidade.ToDateTime(), c.Dono, c.ImportacaoId)).ToList();
         return View(rows);
+    }
+
+    /// <summary>
+    /// Desdobramentos no TIC: circulações do mesmo operador que começam no terminal pouco depois de outra lá terminar,
+    /// ficando o autocarro dentro do terminal entre as duas.
+    /// </summary>
+    public async Task<IActionResult> Rotacoes([FromServices] RotacoesTerminal rotacoes, DateOnly? de = null, DateOnly? ate = null,
+        int janela = 20, int? operadorId = null)
+    {
+        var inicio = de ?? DateOnly.FromDateTime(DateTime.Today);
+        var fim = ate ?? inicio.AddDays(30);
+        if (fim < inicio) (inicio, fim) = (fim, inicio);
+        if (fim.DayNumber - inicio.DayNumber > 366) fim = inicio.AddDays(366);
+        janela = Math.Clamp(janela, 5, 720);
+        ViewBag.OperadorId = operadorId;
+        ViewBag.Operadores = await db.Operadores.OrderBy(o => o.Abreviatura ?? o.Designacao)
+            .Select(o => new LookupItem(o.Id.ToString(), o.Abreviatura ?? o.Designacao)).ToListAsync();
+        return View(await rotacoes.AnalisarAsync(inicio, fim, janela, operadorId, HttpContext.RequestAborted));
     }
 
     [Authorize(Roles = Roles.Admin)]
@@ -68,7 +94,17 @@ public class CirculacoesController(ApplicationDbContext db, ICurrentUser current
         foreach (var (field, paragemId) in new[] { (nameof(Circulacao.OrigemId), model.OrigemId), (nameof(Circulacao.DestinoId), model.DestinoId) })
             if (paragemId is not null && !await db.Paragens.AnyAsync(p => p.Id == paragemId && p.OwnerId == ownerId))
                 ModelState.AddModelError(field, "Paragem inválida.");
-        if (await db.Circulacoes.AnyAsync(c => c.Id != model.Id && c.OwnerId == ownerId && c.ViagemId == model.ViagemId))
+        // Plano de operação: a circulação manual fica no plano em vigor do operador (ou do grupo) no ano atual;
+        // ao mudar de operador, passa para o plano do novo operador no mesmo ano.
+        var plano = entity.PlanoOperacaoId;
+        if (model.OperadorId != 0 && (model.Id == 0 || model.OperadorId != entity.OperadorId))
+        {
+            var anoPlano = entity.PlanoOperacaoId is { } atual
+                ? (await db.PlanosOperacao.FindAsync(atual))?.Ano : null;
+            plano = await planos.PlanoParaCirculacaoManualAsync(model.OperadorId,
+                anoPlano is { } a ? new DateOnly(a, 1, 1) : null);
+        }
+        if (await db.Circulacoes.AnyAsync(c => c.Id != model.Id && c.OwnerId == ownerId && c.ViagemId == model.ViagemId && c.PlanoOperacaoId == plano))
             ModelState.AddModelError(nameof(Circulacao.ViagemId), "Já existe uma circulação com este ID de viagem.");
         if (model.Id == 0 && model.Chegada is null && model.Partida is null)
             ModelState.AddModelError(nameof(Circulacao.Partida), "Indique a chegada e/ou a partida do TIC.");
@@ -82,6 +118,7 @@ public class CirculacoesController(ApplicationDbContext db, ICurrentUser current
         }
 
         entity.OperadorId = model.OperadorId;
+        entity.PlanoOperacaoId = plano;
         entity.LinhaId = model.LinhaId;
         entity.DesignacaoLinha = model.DesignacaoLinha;
         entity.Ambito = model.Ambito;

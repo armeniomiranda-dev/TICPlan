@@ -11,6 +11,106 @@
 </div>
 <p class="small text-muted">Alteração e remoção de uma circulação pedem-se no detalhe da circulação.</p>
 
+@if (ViewBag.Pendentes is List<PedidoPendenteRow> { Count: > 0 } pendentes)
+{
+    <div class="card mb-3" id="analisePendentes">
+        @Html.AntiForgeryToken()
+        <div class="card-header d-flex flex-wrap align-items-center gap-2">
+            <span class="fw-semibold"><i class="bi bi-calendar2-check"></i> Cabe no planeamento? — pedidos pendentes</span>
+            <span class="badge text-bg-warning">@pendentes.Count</span>
+            <span class="small text-muted">Novas circulações e alterações de horas, comparadas com o planeamento otimizado de cada dia pedido.</span>
+        </div>
+        <div class="card-body">
+            <div class="row g-2 align-items-end small mb-2">
+                <div class="col-auto">
+                    <label class="form-label mb-0" for="analiseModo">Simulação</label>
+                    <select class="form-select form-select-sm" id="analiseModo">
+                        @foreach (var modo in Enum.GetValues<ModoEncaixe>())
+                        {
+                            <option value="@modo" selected="@(modo == ModoEncaixe.Livre)">@modo.DisplayName()</option>
+                        }
+                    </select>
+                </div>
+                <div class="col-auto">
+                    <label class="form-label mb-0" for="analisePermanencia">Permanência (min)</label>
+                    <input type="number" min="1" max="600" value="10" class="form-control form-control-sm" id="analisePermanencia" style="width: 7rem" />
+                </div>
+                <div class="col-auto">
+                    <button type="button" class="btn btn-sm btn-primary" id="analisar"><i class="bi bi-search"></i> Analisar pendentes</button>
+                </div>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-sm align-middle small mb-0">
+                    <thead>
+                        <tr><th>Pedido</th><th>Tipo</th><th>Circulação</th><th>Operador</th><th>Chegada</th><th>Partida</th><th>Encaixe</th><th>Melhor alternativa</th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var p in pendentes)
+                        {
+                            <tr data-pedido="@p.Id">
+                                <td><a asp-action="Details" asp-route-id="@p.Id" class="fw-semibold">#@p.Id</a></td>
+                                <td>@p.Tipo</td>
+                                <td>@p.ViagemId</td>
+                                <td>@p.Operador</td>
+                                <td>@p.Chegada</td>
+                                <td>@p.Partida</td>
+                                <td class="encaixe-veredicto"><span class="text-muted">–</span></td>
+                                <td class="encaixe-sugestao text-muted"></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    <script>
+        (() => {
+            const painel = document.getElementById("analisePendentes");
+            const botao = document.getElementById("analisar");
+            const url = "@Url.Action("EncaixeResumo")";
+            const estilos = {
+                CabeComoPedido: ["text-bg-success", "Cabe"],
+                CabeNoutraHora: ["text-bg-warning", "Cabe noutra hora"],
+                CabeReorganizandoCais: ["text-bg-warning", "Cabe mudando cais"],
+                CabeEmParte: ["text-bg-danger", "Só em parte"],
+                NaoCabe: ["text-bg-danger", "Não cabe"],
+                SemDados: ["text-bg-secondary", "Sem dados"]
+            };
+            botao.addEventListener("click", async () => {
+                botao.disabled = true;
+                const token = painel.querySelector('input[name="__RequestVerificationToken"]').value;
+                // Um de cada vez: cada pedido planeia os seus dias.
+                for (const linha of painel.querySelectorAll("tr[data-pedido]")) {
+                    const veredicto = linha.querySelector(".encaixe-veredicto");
+                    const sugestao = linha.querySelector(".encaixe-sugestao");
+                    veredicto.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
+                    sugestao.textContent = "";
+                    const dados = new FormData();
+                    dados.set("__RequestVerificationToken", token);
+                    dados.set("id", linha.dataset.pedido);
+                    dados.set("modo", document.getElementById("analiseModo").value);
+                    dados.set("permanencia", document.getElementById("analisePermanencia").value || "10");
+                    try {
+                        const r = await fetch(url, { method: "POST", body: dados });
+                        if (!r.ok) throw new Error(r.status);
+                        const j = await r.json();
+                        const [classe, texto] = estilos[j.veredicto] ?? estilos.SemDados;
+                        const badge = document.createElement("span");
+                        badge.className = "badge " + classe;
+                        badge.textContent = texto;
+                        badge.title = j.mensagem;
+                        veredicto.replaceChildren(badge);
+                        sugestao.textContent = j.sugestao ?? (j.veredicto === "CabeComoPedido" ? "" : j.mensagem);
+                    } catch {
+                        veredicto.innerHTML = '<span class="badge text-bg-secondary">Erro</span>';
+                    }
+                }
+                botao.disabled = false;
+            });
+        })();
+    </script>
+}
+
 <script id="pedidoTemplate" type="text/x-template">
     <a href="@Url.Action("Details")/${Id}" class="fw-semibold">#${Id}</a>
 </script>

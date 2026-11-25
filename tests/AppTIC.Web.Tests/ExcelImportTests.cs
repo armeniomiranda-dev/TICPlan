@@ -192,15 +192,23 @@ public class ExcelImportTests : IDisposable
         await db.SaveChangesAsync();
 
         var gtfsOpcoes = Options.Create(new GtfsOptions { StoragePath = _pasta, ParagensTicPorOmissao = ["100"] });
-        var servico = new ExcelImportService(db, gtfsOpcoes, new SemRegisto(), new NumeracaoService(db, new Admin()));
+        var importacoes = new ImportacaoService(db, gtfsOpcoes, null!, new SemRegisto());
+        var planos = new PlanoOperacaoService(db, importacoes, new Admin(), new SemRegisto());
+        var servico = new ExcelImportService(db, gtfsOpcoes, new SemRegisto(), new NumeracaoService(db, new Admin()), planos);
         var dados = ExcelPlaneamento.Ler(Ficheiro("plano.xlsx"));
 
-        var previsto = await servico.PreverAsync(lote, dados);
+        var previsto = await servico.PreverAsync(lote, dados, new DestinoPlano(ModoPlano.Substituir, 2026, null));
         Assert.Equal((1, 3, 4, 0, 0), (previsto.OperadoresNovos, previsto.ParagensNovas, previsto.Novas, previsto.Atualizar, previsto.EmConflito));
 
-        var r = await servico.AplicarAsync(lote, dados, removerAusentes: true);
+        // Primeira aplicação: o operador da folha ainda não tem plano em 2026 → cria TIC-2026-<operador>-001.
+        var r = await servico.AplicarAsync(lote, dados, removerAusentes: true, new DestinoPlano(ModoPlano.Substituir, 2026, null));
         Assert.Equal((1, 3, 4, 0, 0, 7), (r.OperadoresNovos, r.ParagensNovas, r.CirculacoesNovas, r.CirculacoesAtualizadas, r.Ignoradas, r.Dias));
         Assert.Equal((ImportacaoEstado.Aplicada, 1, 4), (lote.Estado, lote.Aplicacoes, lote.NumCirculacoes));
+        var plano = await db.PlanosOperacao.SingleAsync();
+        var op = await db.Operadores.SingleAsync(o => o.Nif == "111");
+        // Plano do operador da folha: TIC-Ano-Operador-Numero; a importaÃ§Ã£o Excel fica sÃ³ com o ano.
+        Assert.Equal(($"TIC-2026-{op.Id}-001", op.Id, EstadoPlano.EmVigor, 2026, (int?)null), (plano.Codigo, plano.OperadorId, plano.Estado, lote.AnoPlano, lote.PlanoOperacaoId));
+        Assert.Equal(4, await db.Circulacoes.CountAsync(c => c.PlanoOperacaoId == plano.Id));
 
         db.ChangeTracker.Clear();
         var a = await db.Circulacoes.Include(c => c.Percurso.OrderBy(p => p.Sequencia)).ThenInclude(p => p.Paragem)
@@ -218,24 +226,123 @@ public class ExcelImportTests : IDisposable
         db.ChangeTracker.Clear(); // como num pedido novo: sem as entidades lidas nas verificações acima
         lote = await db.Importacoes.SingleAsync();
         var revisao = ExcelPlaneamento.Ler(Ficheiro("plano_rev2.xlsx", comSegunda: false));
-        var previsto2 = await servico.PreverAsync(lote, revisao);
+        var previsto2 = await servico.PreverAsync(lote, revisao, new DestinoPlano(ModoPlano.Substituir, 2026, null));
         Assert.Equal((0, 0, 0, 3, 1), (previsto2.OperadoresNovos, previsto2.ParagensNovas, previsto2.Novas, previsto2.Atualizar, previsto2.Ausentes));
-        var r2 = await servico.AplicarAsync(lote, revisao, removerAusentes: true);
+        // Reaplicação: fica no plano da importação (o destino pedido é ignorado).
+        var r2 = await servico.AplicarAsync(lote, revisao, removerAusentes: true, new DestinoPlano(ModoPlano.Substituir, 2026, null));
+        Assert.Equal(1, await db.PlanosOperacao.CountAsync());
         Assert.Equal((0, 3, 1, 6), (r2.CirculacoesNovas, r2.CirculacoesAtualizadas, r2.Removidas, r2.Dias));
         db.ChangeTracker.Clear();
         Assert.Equal(3, await db.Circulacoes.CountAsync(c => c.ImportacaoId == lote.Id));
         Assert.Equal(6, await db.CirculacaoDias.CountAsync());
         Assert.False(await db.Circulacoes.AnyAsync(c => c.ViagemId == "008-02"));
 
+        // Plano no caixote de lixo: as circulações deixam de estar visíveis (a manual, sem plano, mantém-se); restaurar repõe-nas.
+        plano = await db.PlanosOperacao.SingleAsync();
+        await planos.MoverParaLixoAsync(plano);
+        db.ChangeTracker.Clear();
+        Assert.Equal("MANUAL", (await db.Circulacoes.SingleAsync()).ViagemId);
+        Assert.Empty(await db.CirculacaoDias.ToListAsync());
+        Assert.Equal(3, await planos.ContarCirculacoesAsync(plano.Id));
+        plano = await db.PlanosOperacao.SingleAsync();
+        Assert.Equal(EstadoPlano.EmVigor, await planos.RestaurarAsync(plano));
+        db.ChangeTracker.Clear();
+        Assert.Equal(4, await db.Circulacoes.CountAsync());
+
         // Eliminar o lote apaga só as suas circulações.
         lote = await db.Importacoes.SingleAsync();
-        var eliminadas = await new ImportacaoService(db, gtfsOpcoes, null!, new SemRegisto()).EliminarAsync(lote);
+        var eliminadas = await importacoes.EliminarAsync(lote);
         Assert.Equal(3, eliminadas);
         db.ChangeTracker.Clear();
         Assert.Equal("MANUAL", (await db.Circulacoes.SingleAsync()).ViagemId);
         Assert.Empty(await db.Importacoes.ToListAsync());
         Assert.Empty(await db.CirculacaoDias.ToListAsync());
         Assert.Equal(3, await db.Paragens.CountAsync());
+
+        // Apagar definitivamente só a partir do lixo; depois o plano desaparece.
+        plano = await db.PlanosOperacao.SingleAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => planos.EliminarDefinitivamenteAsync(plano));
+        await planos.MoverParaLixoAsync(plano);
+        await planos.EliminarDefinitivamenteAsync(plano);
+        db.ChangeTracker.Clear();
+        Assert.Empty(await db.PlanosOperacao.ToListAsync());
+        Assert.Equal("MANUAL", (await db.Circulacoes.SingleAsync()).ViagemId);
+    }
+
+    [Fact]
+    public async Task PlanosSaoPorOperadorOuGrupo()
+    {
+        await using var conexao = new SqliteConnection("Data Source=:memory:");
+        await conexao.OpenAsync();
+        var opcoes = new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(conexao).UseSnakeCaseNamingConvention().Options;
+        await using var db = new ApplicationDbContext(opcoes, new Admin());
+        await db.Database.EnsureCreatedAsync();
+        db.Users.Add(new ApplicationUser { Id = "admin", UserName = "admin" });
+        var grupo = new Operador { Nif = "G", Designacao = "Grupo", EGrupo = true, OwnerId = "admin" };
+        var membro = new Operador { Nif = "A", Designacao = "Membro", Grupo = grupo, OwnerId = "admin" };
+        var sozinho = new Operador { Nif = "B", Designacao = "Sozinho", OwnerId = "admin" };
+        db.Operadores.AddRange(grupo, membro, sozinho);
+        await db.SaveChangesAsync();
+        var gtfsOpcoes = Options.Create(new GtfsOptions { StoragePath = _pasta });
+        var planos = new PlanoOperacaoService(db, new ImportacaoService(db, gtfsOpcoes, null!, new SemRegisto()), new Admin(), new SemRegisto());
+        var substituir = new DestinoPlano(ModoPlano.Substituir, 2026, null);
+
+        // O membro do grupo usa o plano do grupo; o operador sem grupo tem o seu.
+        var g1 = await planos.ResolverAsync(substituir, PlanoOperacao.Titular(membro), "teste");
+        var b1 = await planos.ResolverAsync(substituir, PlanoOperacao.Titular(sozinho), "teste");
+        Assert.Equal(($"TIC-2026-{grupo.Id}-001", $"TIC-2026-{sozinho.Id}-001"), (g1.Codigo, b1.Codigo));
+
+        // Substituir o plano do grupo não mexe no plano do outro operador.
+        var g2 = await planos.ResolverAsync(substituir, grupo.Id, "teste");
+        Assert.Equal(($"TIC-2026-{grupo.Id}-002", EstadoPlano.Substituido, EstadoPlano.EmVigor), (g2.Codigo, g1.Estado, b1.Estado));
+
+        // Importar sem plano escolhido vai para o plano em vigor do titular.
+        Assert.Equal(g2.Id, (await planos.ResolverAsync(new DestinoPlano(ModoPlano.ImportarNoSelecionado, 2026, null), grupo.Id, "teste")).Id);
+        // Um plano de outro operador não pode ser escolhido.
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            planos.ResolverAsync(new DestinoPlano(ModoPlano.ImportarNoSelecionado, 2026, b1.Id), grupo.Id, "teste"));
+        Assert.Equal(2, (await planos.EmVigorAsync(2026)).Count);
+    }
+
+    [Fact]
+    public async Task SubstituirIncrementaONumeroDoPlano()
+    {
+        await using var conexao = new SqliteConnection("Data Source=:memory:");
+        await conexao.OpenAsync();
+        var opcoes = new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(conexao).UseSnakeCaseNamingConvention().Options;
+        await using var db = new ApplicationDbContext(opcoes, new Admin());
+        await db.Database.EnsureCreatedAsync();
+        db.Users.Add(new ApplicationUser { Id = "admin", UserName = "admin" });
+        await db.SaveChangesAsync();
+        var gtfsOpcoes = Options.Create(new GtfsOptions { StoragePath = _pasta, ParagensTicPorOmissao = ["100"] });
+        var planos = new PlanoOperacaoService(db, new ImportacaoService(db, gtfsOpcoes, null!, new SemRegisto()), new Admin(), new SemRegisto());
+        var servico = new ExcelImportService(db, gtfsOpcoes, new SemRegisto(), new NumeracaoService(db, new Admin()), planos);
+        var dados = ExcelPlaneamento.Ler(Ficheiro("plano.xlsx"));
+
+        var lote1 = new Importacao { OwnerId = "admin", Origem = ImportacaoOrigem.Excel, Nome = "v1" };
+        var lote2 = new Importacao { OwnerId = "admin", Origem = ImportacaoOrigem.Excel, Nome = "v2" };
+        db.Importacoes.AddRange(lote1, lote2);
+        await db.SaveChangesAsync();
+        await servico.AplicarAsync(lote1, dados, false, new DestinoPlano(ModoPlano.Substituir, 2026, null));
+        await servico.AplicarAsync(lote2, dados, false, new DestinoPlano(ModoPlano.Substituir, 2026, null));
+        db.ChangeTracker.Clear();
+
+        var lista = await db.PlanosOperacao.OrderBy(p => p.Numero).ToListAsync();
+        var op = (await db.Operadores.SingleAsync(o => o.Nif == "111")).Id;
+        Assert.Equal([($"TIC-2026-{op}-001", EstadoPlano.Substituido), ($"TIC-2026-{op}-002", EstadoPlano.EmVigor)], lista.Select(p => (p.Codigo, p.Estado)));
+        Assert.Equal(lista[0].Id, lista[1].AnteriorId);
+        // Só as circulações do plano em vigor são visíveis; as do plano substituído continuam guardadas.
+        Assert.Equal(4, await db.Circulacoes.CountAsync());
+        Assert.All(await db.Circulacoes.ToListAsync(), c => Assert.Equal(lista[1].Id, c.PlanoOperacaoId));
+        Assert.Equal(8, await db.Circulacoes.IgnoreQueryFilters().CountAsync());
+
+        // Importar para o plano selecionado (o em vigor) atualiza as mesmas circulações, sem criar plano.
+        var lote3 = new Importacao { OwnerId = "admin", Origem = ImportacaoOrigem.Excel, Nome = "v3" };
+        db.Importacoes.Add(lote3);
+        await db.SaveChangesAsync();
+        var r = await servico.AplicarAsync(lote3, dados, false, new DestinoPlano(ModoPlano.ImportarNoSelecionado, 2026, null));
+        Assert.Equal((0, 4), (r.CirculacoesNovas, r.CirculacoesAtualizadas));
+        Assert.Equal(2, await db.PlanosOperacao.CountAsync());
     }
 
     [Fact]

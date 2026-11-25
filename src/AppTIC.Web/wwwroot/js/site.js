@@ -33,6 +33,15 @@ window.appTic = {
     }
 };
 
+// Botões com data-post-url (e data-confirm): POST com confirmação. Usado nos templates das grelhas Syncfusion, cujo
+// motor de templates troca as aspas simples de um onclick="...('...')" por aspas duplas e parte o atributo.
+document.addEventListener('click', function (e) {
+    const el = e.target.closest('[data-post-url]');
+    if (!el) return;
+    e.preventDefault();
+    appTic.postConfirm(el.dataset.postUrl, el.dataset.confirm);
+});
+
 // Textos das grelhas Syncfusion em português (substitui os textos por omissão en-US, sem exigir dados CLDR).
 if (window.ej) {
     ej.base.L10n.load({

@@ -20,13 +20,18 @@ public record SimulacaoPassagem(
 
 public class SimulacaoService(ApplicationDbContext db, IConfiguration config)
 {
-    public async Task<IReadOnlyList<SimulacaoPassagem>> DoDiaAsync(DateOnly dia, CancellationToken ct = default)
+    public Task<IReadOnlyList<SimulacaoPassagem>> DoDiaAsync(DateOnly dia, CancellationToken ct = default) =>
+        DoDiaAsync(dia, null, ct);
+
+    /// <param name="operadores">Só as circulações destes operadores (null = todas).</param>
+    public async Task<IReadOnlyList<SimulacaoPassagem>> DoDiaAsync(DateOnly dia, IReadOnlyCollection<int>? operadores, CancellationToken ct = default)
     {
         var anterior = dia.AddDays(-1);
         var seguinte = dia.AddDays(1);
         var permanenciaPorOmissao = config.GetValue("Terminal:PermanenciaPorOmissaoMinutos", 10);
-        var dias = await db.CirculacaoDias.AsNoTracking()
-            .Where(d => d.Data >= anterior && d.Data <= seguinte)
+        var consulta = db.CirculacaoDias.AsNoTracking().Where(d => d.Data >= anterior && d.Data <= seguinte);
+        if (operadores is not null) consulta = consulta.Where(d => operadores.Contains(d.Circulacao!.OperadorId));
+        var dias = await consulta
             .Select(d => new
             {
                 d.CirculacaoId,

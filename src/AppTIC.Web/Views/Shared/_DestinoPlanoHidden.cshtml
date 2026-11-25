@@ -1,0 +1,8 @@
+@model DestinoPlanoVm
+@* Plano de operação escolhido, repetido no formulário POST que aplica a importação. *@
+<input type="hidden" name="modo" value="@Model.Modo" />
+<input type="hidden" name="ano" value="@Model.Ano" />
+@if (Model.PlanoId is not null)
+{
+    <input type="hidden" name="planoId" value="@Model.PlanoId" />
+}

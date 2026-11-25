@@ -7,9 +7,10 @@ namespace AppTIC.Web.Tests;
 /// <summary>Simulação com atrasos: horas de entrada/saída decididas pelo OR-Tools (zonas curta, média e longa).</summary>
 public class PlaneadorAtrasosTests
 {
-    private static readonly CategoriaCaisDto Curta = new("Curta", [9, 10, 8, 11, 7, 12], Preferencia: PreferenciaCais.Saida);
-    private static readonly CategoriaCaisDto Media = new("Media", [13, 6, 14, 5, 15], Reserva: true);
-    private static readonly CategoriaCaisDto Longa = new("Longa", [16, 4, 17, 3, 2, 1], Preferencia: PreferenciaCais.Fundo);
+    // Ordem de saída por omissão (matriz de tempos): 8, 7, 6, 5, 17, 4 | 16, 15, 14, 13, 3 | 12, 11, 10, 2, 9, 1.
+    private static readonly CategoriaCaisDto Curta = new("Curta", [8, 7, 6, 5, 17, 4], Preferencia: PreferenciaCais.Saida);
+    private static readonly CategoriaCaisDto Media = new("Media", [16, 15, 14, 13, 3], Reserva: true);
+    private static readonly CategoriaCaisDto Longa = new("Longa", [12, 11, 10, 2, 9, 1], Preferencia: PreferenciaCais.Fundo);
 
     private static PlaneamentoAtrasosPedido Pedido(IReadOnlyList<AutocarroAtrasoDto> autocarros, int entrada = 1, int saida = 1,
         IReadOnlyList<CategoriaCaisDto>? categorias = null) =>
@@ -26,23 +27,23 @@ public class PlaneadorAtrasosTests
         Assert.Empty(plano.SemCais);
         Assert.Equal((600, 605, 0), (De(plano, "A").ChegadaMinutos, De(plano, "A").PartidaMinutos, De(plano, "A").AtrasoPartidaMinutos));
         Assert.Equal((610, 640, 0), (De(plano, "B").ChegadaMinutos, De(plano, "B").PartidaMinutos, De(plano, "B").AtrasoPartidaMinutos));
-        Assert.Equal(9, De(plano, "A").Cais); // curta: junto à saída
+        Assert.Equal(8, De(plano, "A").Cais); // curta: junto à saída (C8)
         Assert.Equal(1, De(plano, "B").Cais); // longa: no fundo
     }
 
     [Fact]
     public void AtrasadoEncurtaAPermanenciaParaRecuperar()
     {
-        // Previsto 600–620, chega às 615; com 3 min de mínimo sai às 620, sem atraso à partida.
+        // Previsto 600–620, chega às 615; com 3 min de embarque e 2 de circulação (C1, entrada direta) sai às 620, sem atraso à partida.
         var plano = PlaneadorAtrasos.Planear(Pedido([new("A", "Longa", 615, 600, 620, PermanenciaMinimaMinutos: 3)]));
 
         Assert.NotNull(plano);
         var a = De(plano, "A");
         Assert.Equal((615, 620, 0), (a.ChegadaMinutos, a.PartidaMinutos, a.AtrasoPartidaMinutos));
 
-        // Chega às 619: só sai às 622 (3 min de embarque) → 2 min de atraso.
+        // Chega às 619: só sai às 624 (3 min de embarque + 2 de circulação) → 4 min de atraso.
         var tarde = De(PlaneadorAtrasos.Planear(Pedido([new("A", "Longa", 619, 600, 620, PermanenciaMinimaMinutos: 3)]))!, "A");
-        Assert.Equal((619, 622, 2), (tarde.ChegadaMinutos, tarde.PartidaMinutos, tarde.AtrasoPartidaMinutos));
+        Assert.Equal((619, 624, 4), (tarde.ChegadaMinutos, tarde.PartidaMinutos, tarde.AtrasoPartidaMinutos));
     }
 
     [Fact]

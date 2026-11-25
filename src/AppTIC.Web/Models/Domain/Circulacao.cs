@@ -80,6 +80,11 @@ public class Circulacao : OwnedEntity
     public int? ImportacaoId { get; set; }
     public Importacao? Importacao { get; set; }
 
+    /// <summary>Plano de operação (ano) a que pertence. Null = circulação manual ou anterior aos planos (sempre visível).</summary>
+    [Display(Name = "Plano de operação")]
+    public int? PlanoOperacaoId { get; set; }
+    public PlanoOperacao? PlanoOperacao { get; set; }
+
     /// <summary>Folha "calendário": dias em que a circulação se realiza.</summary>
     public List<CirculacaoDia> Dias { get; set; } = [];
 

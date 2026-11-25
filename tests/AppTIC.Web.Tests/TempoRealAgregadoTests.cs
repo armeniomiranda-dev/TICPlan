@@ -66,7 +66,20 @@ public class TempoRealAgregadoTests
 
         Assert.Equal(["flixbus:r1", "flixbus:r2"], l.Select(x => x.Chave));
         Assert.Equal(("Passagem", T(35)), (l[0].Movimento, l[0].Estimada));
-        Assert.Equal(("Partida", SentidoTic.NoTic), (l[1].Movimento, l[1].Sentido!.Value)); // começa no TIC
+        // Começa no TIC daqui a 40 min: fora da janela de embarque, ainda não está em Campanhã.
+        Assert.Equal(("Partida", SentidoTic.ACaminho), (l[1].Movimento, l[1].Sentido!.Value));
+    }
+
+    [Fact]
+    public void FlixbusQueComecaNoTicSoEstaEmCampanhaNaJanelaDeEmbarque()
+    {
+        var flix = new FlixbusSnapshot([],
+            [Flix("r1", TipoPassagem.Partida, 10, null), Flix("r2", TipoPassagem.Partida, 300, null)], Agora, null);
+
+        var l = Agregar(flix, horas: 6);
+
+        Assert.Equal(SentidoTic.NoTic, l.Single(x => x.Chave == "flixbus:r1").Sentido);
+        Assert.Equal(SentidoTic.ACaminho, l.Single(x => x.Chave == "flixbus:r2").Sentido); // ex.: 04:00 do dia seguinte
     }
 
     [Fact]

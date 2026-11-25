@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+require('./terminal-fixture.cjs');
 const planeador = require('../src/AppTIC.Web/wwwroot/js/simulacao-planeador.js');
 const comparacao = require('../src/AppTIC.Web/wwwroot/js/simulacao-comparacao.js');
 
@@ -32,14 +33,14 @@ test('avaliar conta sem cais, sem zona, fora da categoria e posição face à sa
         { id: 'semcais', inicio: 0, fim: 600, zona: 'Norte' },
         { id: 'semzona', inicio: 0, fim: 600, zona: '' }
     ];
-    const plano = { Alocacoes: [{ AutocarroId: 'curta', Cais: 9 }, { AutocarroId: 'longa', Cais: 1 }], SemCais: ['semcais'], Otimo: true };
+    const plano = { Alocacoes: [{ AutocarroId: 'curta', Cais: 17 }, { AutocarroId: 'longa', Cais: 1 }], SemCais: ['semcais'], Otimo: true };
     const r = comparacao.avaliar({ cenario: regiao, passagens, plano, ordemSaida, totalCais: 17 });
     assert.equal(r.planeadas, 3);
     assert.equal(r.comCais, 2);
     assert.equal(r.semCais, 1);
     assert.equal(r.semZona, 1);
-    assert.equal(r.foraDaCategoria, 1); // a longa ficou no cais 1 (Lisboa)
-    assert.equal(r.curtasJuntoSaida, 1); // cais 9 é o mais próximo da saída
+    assert.equal(r.foraDaCategoria, 2); // a curta ficou no cais 17 (Comum) e a longa no cais 1 (Lisboa)
+    assert.equal(r.curtasJuntoSaida, 1); // cais 17 (P9) é dos 6 mais próximos da saída
     assert.equal(r.longasNoFundo, 1); // cais 1 é o mais distante
     assert.equal(r.k.veiculos, 2);
 });

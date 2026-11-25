@@ -1,0 +1,210 @@
+@using System.Globalization
+@using AppTIC.Web.Models.Terminal
+@model ConfigTerminal
+@{
+    ViewData["Title"] = "Cais do terminal";
+    var inv = CultureInfo.InvariantCulture;
+    var p = Model.Parametros;
+    string N(double valor, string formato = "0.##") => valor.ToString(formato, inv);
+    string Seg(double s) => s.ToString("0", CultureInfo.CurrentCulture) + " s";
+    string Tipo(LugarTerminal l) => l.Tipo switch
+    {
+        TipoLugar.Embarque => "Cais de embarque",
+        TipoLugar.EstacionamentoParalelo => "Cais de embarque (paralelo ao muro)",
+        _ => "Cais de embarque (espinha)"
+    };
+    // Rumo do autocarro parado (graus, eixo Y para cima), só para o esquema.
+    double Rumo(LugarTerminal l) => l.Tipo switch { TipoLugar.Embarque => -12, TipoLugar.EstacionamentoParalelo => 11, _ => -48 };
+    var grupos = new[]
+    {
+        (Titulo: "Cais de embarque C1–C8 (entrada direta)", Chave: "C", Lugares: PlantaTerminal.Lugares.Where(l => !l.MarchaAtras).ToList()),
+        (Titulo: "Cais de embarque P1–P30 (marcha atrás)", Chave: "P", Lugares: PlantaTerminal.Lugares.Where(l => l.MarchaAtras).ToList())
+    };
+}
+
+@section Head {
+    <style>
+        .cais-planta { width: 100%; height: auto; background: #f8f9fa; border: 1px solid #dee2e6; border-radius: .5rem; }
+        .cais-planta .via { stroke: #adb5bd; stroke-width: 4.4; stroke-linecap: round; }
+        .cais-planta .eixo { stroke: #fff; stroke-width: .25; stroke-dasharray: 2 2; }
+        .cais-planta .limite { stroke: #b45f06; stroke-width: .5; }
+        .cais-planta .legenda { font-size: 2.4px; fill: #6c757d; }
+        .cais-planta .lugar { cursor: pointer; outline: none; -webkit-tap-highlight-color: transparent; }
+        .cais-planta .lugar:focus-visible rect { stroke: #0d6efd; stroke-width: .5; stroke-dasharray: none; }
+        .cais-planta .lugar rect { fill: #e9ecef; stroke: #adb5bd; stroke-width: .25; stroke-dasharray: .8 .6; }
+        .cais-planta .lugar text { font-size: 1.7px; font-weight: 700; fill: #6c757d; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+        .cais-planta .lugar.ativo rect { fill: #198754; stroke: #0f5132; stroke-dasharray: none; }
+        .cais-planta .lugar.ativo text { fill: #fff; }
+        .cais-planta .lugar:hover rect { stroke: #0d6efd; stroke-width: .5; }
+        .cais-tabela tr.inativo td { color: #6c757d; }
+    </style>
+}
+
+<div class="page-header">
+    <h1><i class="bi bi-p-square"></i> Cais do terminal</h1>
+    <a class="btn btn-outline-secondary" asp-controller="Simulacao" asp-action="Index"><i class="bi bi-play-circle"></i> Simulação</a>
+</div>
+
+<p class="small text-muted">
+    Terminal rodoviário, piso 0.
+    Cada lugar pode ter um <strong>alias</strong> (até @PlantaTerminal.MaxAlias caracteres, ex.: "Lisboa 1"), que passa a ser o nome mostrado na simulação, no painel de cais e no painel ao público; sem alias mostra-se o código.
+    Só os lugares marcados como <strong>operacionais</strong> entram na simulação (planta, zonamento, plano do dia, modo com atrasos, comparação de cenários e indicadores),
+    cada um com os tempos da matriz: entrada → cais e cais → saída.
+</p>
+
+<form asp-action="Guardar" method="post" id="cais-form">
+    <div class="card mb-3">
+        <div class="card-header d-flex flex-wrap gap-2 align-items-center justify-content-between">
+            <span><i class="bi bi-map"></i> Planta · clique num lugar para o ligar ou desligar</span>
+            <span class="badge text-bg-success" id="cais-contador"></span>
+        </div>
+        <div class="card-body">
+            <svg class="cais-planta" viewBox="96 -139 212 50" role="group" aria-label="Planta esquemática dos lugares do piso 0">
+                <line class="via" x1="110" y1="-100.8" x2="305" y2="-100.8" />
+                <line class="eixo" x1="110" y1="-100.8" x2="305" y2="-100.8" />
+                <line class="limite" x1="302" y1="-134" x2="302" y2="-93" />
+                <text class="legenda" x="98" y="-96">ENTRADA →</text>
+                <text class="legenda" x="290" y="-91.2">SAÍDA →</text>
+                @foreach (var l in PlantaTerminal.Lugares)
+                {
+                    var rad = Rumo(l) * Math.PI / 180;
+                    var cx = l.X - 6 * Math.Cos(rad);
+                    var cy = l.Y - 6 * Math.Sin(rad);
+                    <g class="lugar @(Model.Operacional(l.Numero) ? "ativo" : "")" data-cais="@l.Numero" tabindex="0" role="checkbox" aria-checked="@(Model.Operacional(l.Numero) ? "true" : "false")" aria-label="@Model.Nome(l.Numero)">
+                        <title>@l.Codigo@(Model.Alias.TryGetValue(l.Numero, out var aliasSvg) ? $" «{aliasSvg}»" : "") · @Tipo(l)</title>
+                        <rect x="-6" y="-1.45" width="12" height="2.9" rx=".4" transform="translate(@N(cx) @N(-cy)) rotate(@N(-Rumo(l)))" />
+                        <text x="@N(cx)" y="@N(-cy)" data-cais-nome="@l.Numero" data-codigo="@l.Codigo" textLength="@(Model.Nome(l.Numero).Length > 5 ? "10.5" : null)" lengthAdjust="spacingAndGlyphs">@Model.Nome(l.Numero)</text>
+                    </g>
+                }
+            </svg>
+            <div class="d-flex flex-wrap gap-2 mt-3">
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-cais-selecao="todos">Todos</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-cais-selecao="C">Só os cais de embarque (C1–C8)</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-cais-selecao="omissao">Por omissão (C1–C8 e P1–P9)</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-cais-selecao="nenhum">Nenhum</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-header"><i class="bi bi-speedometer2"></i> Parâmetros da matriz de tempos</div>
+        <div class="card-body">
+            <div class="row g-3">
+                <div class="col-sm-6 col-lg-4">
+                    <label class="form-label small" for="velocidadeFrenteKmH">Velocidade em marcha à frente (km/h)</label>
+                    <input class="form-control form-control-sm" type="number" step="0.1" min="1" max="50" id="velocidadeFrenteKmH" name="velocidadeFrenteKmH" value="@N(p.VelocidadeFrenteKmH)" required />
+                </div>
+                <div class="col-sm-6 col-lg-4">
+                    <label class="form-label small" for="velocidadeMarchaAtrasKmH">Velocidade em marcha atrás (km/h)</label>
+                    <input class="form-control form-control-sm" type="number" step="0.1" min="0.5" max="20" id="velocidadeMarchaAtrasKmH" name="velocidadeMarchaAtrasKmH" value="@N(p.VelocidadeMarchaAtrasKmH)" required />
+                </div>
+                <div class="col-sm-6 col-lg-4">
+                    <label class="form-label small" for="tempoFixoMarchaAtrasSegundos">Tempo fixo da manobra de marcha atrás (s)</label>
+                    <input class="form-control form-control-sm" type="number" step="1" min="0" max="300" id="tempoFixoMarchaAtrasSegundos" name="tempoFixoMarchaAtrasSegundos" value="@N(p.TempoFixoMarchaAtrasSegundos)" required />
+                </div>
+                <div class="col-sm-6 col-lg-4">
+                    <label class="form-label small" for="percursoMarchaAtrasMetros">Percurso em marcha atrás (m)</label>
+                    <input class="form-control form-control-sm" type="number" step="0.5" min="0" max="100" id="percursoMarchaAtrasMetros" name="percursoMarchaAtrasMetros" value="@N(p.PercursoMarchaAtrasMetros)" required />
+                </div>
+                <div class="col-sm-6 col-lg-4">
+                    <label class="form-label small" for="distanciaEntradaCanalMetros">Distância da referência de entrada ao início do canal (m)</label>
+                    <input class="form-control form-control-sm" type="number" step="0.5" min="0" max="500" id="distanciaEntradaCanalMetros" name="distanciaEntradaCanalMetros" value="@N(p.DistanciaEntradaCanalMetros)" required />
+                </div>
+            </div>
+            <p class="small text-muted mt-3 mb-0">
+                Tempo de entrada = distância ÷ velocidade à frente (+ tempo fixo + recuo, nos lugares de marcha atrás); tempo de saída = distância ÷ velocidade à frente.
+            </p>
+        </div>
+    </div>
+
+    @foreach (var grupo in grupos)
+    {
+        <div class="card mb-3">
+            <div class="card-header">@grupo.Titulo</div>
+            <div class="table-responsive">
+                <table class="table table-sm align-middle small mb-0 cais-tabela">
+                    <thead>
+                        <tr>
+                            <th style="width: 110px">Operacional</th><th>Lugar</th><th style="width: 220px">Alias</th><th>Tipo</th><th>Manobra</th>
+                            <th class="text-end">Entrada → cais (m)</th><th class="text-end">Entrada → cais</th>
+                            <th class="text-end">Cais → saída (m)</th><th class="text-end">Cais → saída</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var l in grupo.Lugares)
+                        {
+                            var ativo = Model.Operacional(l.Numero);
+                            <tr class="@(ativo ? "" : "inativo")" data-cais-linha="@l.Numero">
+                                <td>
+                                    <div class="form-check form-switch mb-0">
+                                        <input class="form-check-input" type="checkbox" role="switch" name="operacionais" value="@l.Numero" id="cais-@l.Numero" data-cais-grupo="@grupo.Chave" @(ativo ? "checked" : "") />
+                                        <label class="visually-hidden" for="cais-@l.Numero">@l.Codigo operacional</label>
+                                    </div>
+                                </td>
+                                <td class="fw-bold font-monospace">@l.Codigo</td>
+                                <td>
+                                    <input class="form-control form-control-sm" type="text" name="alias[@l.Numero]" maxlength="@PlantaTerminal.MaxAlias"
+                                           value="@Model.Alias.GetValueOrDefault(l.Numero)" placeholder="@l.Codigo" data-cais-alias="@l.Numero" aria-label="Alias de @l.Codigo" />
+                                </td>
+                                <td>@Tipo(l)</td>
+                                <td>@(l.MarchaAtras ? $"Marcha atrás ({Seg(Model.ManobraSegundos(l.Numero))})" : "Direta")</td>
+                                <td class="text-end">@Model.DistanciaEntradaMetros(l.Numero).ToString("0.0")</td>
+                                <td class="text-end fw-semibold">@Seg(Model.TempoEntradaSegundos(l.Numero))</td>
+                                <td class="text-end">@l.DistanciaSaidaMetros.ToString("0.0")</td>
+                                <td class="text-end fw-semibold">@Seg(Model.TempoSaidaSegundos(l.Numero))</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
+
+    <div class="d-flex flex-wrap gap-2">
+        <button type="submit" class="btn btn-primary"><i class="bi bi-check-lg"></i> Guardar configuração</button>
+        <button type="submit" class="btn btn-outline-danger" form="cais-repor" onclick="return confirm('Repor os cais operacionais e os parâmetros nos valores por omissão?');">Repor valores por omissão</button>
+    </div>
+</form>
+<form asp-action="Repor" method="post" id="cais-repor"></form>
+
+@section Scripts {
+    <script>
+        (() => {
+            const caixas = [...document.querySelectorAll('input[name="operacionais"]')];
+            const porNumero = new Map(caixas.map(c => [c.value, c]));
+            const omissao = new Set(@Json.Serialize(PlantaTerminal.OperacionaisPorOmissao));
+            const atualizar = () => {
+                for (const c of caixas) {
+                    const lugar = document.querySelector(`.lugar[data-cais="${c.value}"]`);
+                    lugar.classList.toggle('ativo', c.checked);
+                    lugar.setAttribute('aria-checked', String(c.checked));
+                    document.querySelector(`[data-cais-linha="${c.value}"]`).classList.toggle('inativo', !c.checked);
+                }
+                for (const campo of document.querySelectorAll('[data-cais-alias]')) {
+                    const texto = document.querySelector(`[data-cais-nome="${campo.dataset.caisAlias}"]`);
+                    const nome = campo.value.trim() || texto.dataset.codigo;
+                    texto.textContent = nome;
+                    if (nome.length > 5) texto.setAttribute('textLength', '10.5'); else texto.removeAttribute('textLength');
+                }
+                const n = caixas.filter(c => c.checked).length;
+                document.getElementById('cais-contador').textContent = `${n} de ${caixas.length} operacionais`;
+            };
+            caixas.forEach(c => c.addEventListener('change', atualizar));
+            document.querySelectorAll('[data-cais-alias]').forEach(c => c.addEventListener('input', atualizar));
+            for (const lugar of document.querySelectorAll('.lugar')) {
+                const alternar = () => { const c = porNumero.get(lugar.dataset.cais); c.checked = !c.checked; atualizar(); };
+                lugar.addEventListener('click', alternar);
+                lugar.addEventListener('keydown', e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); alternar(); } });
+            }
+            for (const botao of document.querySelectorAll('[data-cais-selecao]')) {
+                botao.addEventListener('click', () => {
+                    const modo = botao.dataset.caisSelecao;
+                    for (const c of caixas)
+                        c.checked = modo === 'todos' || (modo === 'C' && c.dataset.caisGrupo === 'C') || (modo === 'omissao' && omissao.has(Number(c.value)));
+                    atualizar();
+                });
+            }
+            atualizar();
+        })();
+    </script>
+}

@@ -1,0 +1,114 @@
+@model AnaliseRotacoes
+@{
+    ViewData["Title"] = "Desdobramentos no TIC";
+    var operadores = (List<LookupItem>)ViewBag.Operadores;
+    var operadorId = (int?)ViewBag.OperadorId;
+    var medio = Model.TotalRotacoes > 0 ? Model.Operadores.Sum(o => o.IntervaloMedio * o.Rotacoes) / Model.TotalRotacoes : 0;
+    var naoPrevistos = Model.Operadores.Sum(o => o.MinutosNaoPrevistos);
+}
+<div class="page-header">
+    <h1>Desdobramentos no TIC</h1>
+    <a class="btn btn-outline-secondary" asp-action="Index"><i class="bi bi-arrow-left"></i> Circulações</a>
+</div>
+
+<p class="text-muted small">
+    Circulações do mesmo operador em que o autocarro <strong>termina uma viagem no TIC</strong> e <strong>inicia outra</strong>
+    até @Model.JanelaMinutos min depois, sem sair do terminal.
+</p>
+
+<form method="get" class="row g-2 align-items-end mb-3">
+    <div class="col-auto">
+        <label class="form-label small mb-0" for="de">De</label>
+        <input type="date" class="form-control form-control-sm" id="de" name="de" value="@Model.De.ToString("yyyy-MM-dd")" />
+    </div>
+    <div class="col-auto">
+        <label class="form-label small mb-0" for="ate">Até</label>
+        <input type="date" class="form-control form-control-sm" id="ate" name="ate" value="@Model.Ate.ToString("yyyy-MM-dd")" />
+    </div>
+    <div class="col-auto">
+        <label class="form-label small mb-0" for="operadorId">Operador</label>
+        <select class="form-select form-select-sm" id="operadorId" name="operadorId">
+            <option value="">Todos</option>
+            @foreach (var o in operadores)
+            {
+                <option value="@o.Value" selected="@(o.Value == operadorId?.ToString())">@o.Text</option>
+            }
+        </select>
+    </div>
+    <div class="col-auto">
+        <label class="form-label small mb-0" for="janela" title="Intervalo máximo entre a chegada e a partida para contar como rotação">Janela (min)</label>
+        <input type="number" class="form-control form-control-sm" id="janela" name="janela" min="5" max="720" value="@Model.JanelaMinutos" style="width:6rem" />
+    </div>
+    <div class="col-auto">
+        <button class="btn btn-sm btn-primary"><i class="bi bi-search"></i> Analisar</button>
+    </div>
+</form>
+
+<div class="row g-3 mb-3">
+    <div class="col-6 col-md-3"><div class="card"><div class="card-body py-2">
+        <div class="small text-muted">Desdobramentos (viagens × dias)</div><div class="fs-4 fw-semibold">@Model.TotalRotacoes</div>
+    </div></div></div>
+    <div class="col-6 col-md-3"><div class="card"><div class="card-body py-2">
+        <div class="small text-muted">Padrões (pares de circulações)</div><div class="fs-4 fw-semibold">@Model.Padroes.Count</div>
+    </div></div></div>
+    <div class="col-6 col-md-3"><div class="card"><div class="card-body py-2">
+        <div class="small text-muted">Intervalo médio no TIC</div><div class="fs-4 fw-semibold">@medio.ToString("0.#") min</div>
+    </div></div></div>
+    <div class="col-6 col-md-3"><div class="card"><div class="card-body py-2">
+        <div class="small text-muted">Permanência não prevista</div><div class="fs-4 fw-semibold">@((naoPrevistos / 60.0).ToString("0.#")) h</div>
+    </div></div></div>
+</div>
+
+@if (Model.Operadores.Count > 0)
+{
+    <h2 class="h5">Por operador</h2>
+    <div class="table-responsive mb-3">
+        <table class="table table-sm table-hover align-middle">
+            <thead><tr>
+                <th>Operador</th><th class="text-end">Desdobramentos</th><th class="text-end">Padrões</th>
+                <th class="text-end">Intervalo médio</th><th class="text-end">Intervalo máximo</th>
+                <th class="text-end">Permanência não prevista</th>
+            </tr></thead>
+            <tbody>
+                @foreach (var o in Model.Operadores)
+                {
+                    <tr>
+                        <td>@o.Operador</td><td class="text-end">@o.Rotacoes</td><td class="text-end">@o.Padroes</td>
+                        <td class="text-end">@o.IntervaloMedio.ToString("0.#") min</td><td class="text-end">@o.IntervaloMaximo min</td>
+                        <td class="text-end">@((o.MinutosNaoPrevistos / 60.0).ToString("0.#")) h</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+<h2 class="h5">Padrões de rotação</h2>
+<script id="chegadaTemplate" type="text/x-template">
+    <a href="@Url.Action("Details")/${ChegadaId}" class="fw-semibold">${ChegadaViagem}</a>
+</script>
+<script id="partidaTemplate" type="text/x-template">
+    <a href="@Url.Action("Details")/${PartidaId}" class="fw-semibold">${PartidaViagem}</a>
+</script>
+
+<ejs-grid id="grid" dataSource="@Model.Padroes" allowPaging="true" allowSorting="true" allowFiltering="true" allowExcelExport="true"
+          allowResizing="true" toolbar="@(new List<string> { "Search", "ExcelExport" })" toolbarClick="appTic.gridToolbarClick">
+    <e-grid-filtersettings type="Excel"></e-grid-filtersettings>
+    <e-grid-pagesettings pageSize="25"></e-grid-pagesettings>
+    <e-grid-columns>
+        <e-grid-column field="Operador" headerText="Operador" width="120"></e-grid-column>
+        <e-grid-column field="ChegadaViagem" headerText="Termina (viagem)" template="#chegadaTemplate" width="140"></e-grid-column>
+        <e-grid-column field="ChegadaLinha" headerText="Linha" width="80"></e-grid-column>
+        <e-grid-column field="ChegadaOrigem" headerText="Vem de" width="140"></e-grid-column>
+        <e-grid-column field="HoraChegada" headerText="Chegada" width="85" textAlign="Center"></e-grid-column>
+        <e-grid-column field="PartidaViagem" headerText="Inicia (viagem)" template="#partidaTemplate" width="140"></e-grid-column>
+        <e-grid-column field="PartidaLinha" headerText="Linha" width="80"></e-grid-column>
+        <e-grid-column field="PartidaDestino" headerText="Vai para" width="140"></e-grid-column>
+        <e-grid-column field="HoraPartida" headerText="Partida" width="85" textAlign="Center"></e-grid-column>
+        <e-grid-column field="IntervaloMinutos" headerText="No TIC (min)" width="105" textAlign="Right"></e-grid-column>
+        <e-grid-column field="MinutosNaoPrevistos" headerText="Não previsto (min)" width="125" textAlign="Right"></e-grid-column>
+        <e-grid-column field="Dias" headerText="Dias" width="70" textAlign="Right"></e-grid-column>
+        <e-grid-column field="PrimeiroDia" headerText="De" type="date" format="dd/MM/yyyy" width="105"></e-grid-column>
+        <e-grid-column field="UltimoDia" headerText="Até" type="date" format="dd/MM/yyyy" width="105"></e-grid-column>
+    </e-grid-columns>
+</ejs-grid>

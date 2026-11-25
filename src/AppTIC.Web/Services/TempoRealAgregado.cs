@@ -39,13 +39,14 @@ public static class TempoRealAgregado
     /// </summary>
     public static IReadOnlyList<LinhaTempoReal> Agregar(
         FlixbusSnapshot flix, StcpSnapshot stcp, CpSnapshot cp, MetroSnapshot metro,
-        DateTimeOffset agora, TimeSpan antes, TimeSpan depois)
+        DateTimeOffset agora, TimeSpan antes, TimeSpan depois, IEnumerable<LinhaTempoReal>? outras = null)
     {
         var linhas = new List<LinhaTempoReal>();
         linhas.AddRange(DaFlixbus(flix, agora));
         linhas.AddRange(DaStcp(stcp));
         linhas.AddRange(DaCp(cp));
         linhas.AddRange(DaMetro(metro));
+        if (outras is not null) linhas.AddRange(outras);
         return linhas
             .Where(l => l.Estimada >= agora - antes && l.Estimada <= agora + depois)
             .OrderBy(l => l.Estimada).ThenBy(l => l.Tipo).ThenBy(l => l.Linha)
@@ -71,10 +72,8 @@ public static class TempoRealAgregado
             var ref_ = c ?? p!;   // a hora de referência é a chegada ao TIC (ou a partida, se a viagem começa aqui)
             var (origem, destino) = Percurso(ref_.Percurso);
             posicoes.TryGetValue(ride, out var pos);
-            var sentido = pos?.Sentido
-                ?? (c is not null && c.Estimada > agora ? SentidoTic.ACaminho
-                    : p is not null && p.Estimada > agora ? SentidoTic.NoTic
-                    : SentidoTic.Partiu);
+            // Recalculado com a hora atual (a posição pode ter sido lida há uns segundos com outra hora de referência).
+            var sentido = FlixbusPosicoes.Sentido(c, p, agora);
             yield return new LinhaTempoReal(
                 $"flixbus:{ride}", "FlixBus", TipoServico.Autocarro,
                 $"{ref_.Linha}{(ref_.Viagem is { } v ? $" #{v}" : "")}", CorFlixbus, "#000000",
@@ -103,6 +102,39 @@ public static class TempoRealAgregado
             c.ChegadaPrevista is not null && c.PartidaPrevista is not null ? "Passagem" : c.ChegadaPrevista is not null ? "Chegada" : "Partida",
             prevista, estimada, c.AtrasoMinutos, c.Suprimido, c.Sentido, true, c.Latitude is not null);
     }).Where(l => l.Prevista != default);
+
+    public const string OperadorRne = "RNE";
+    public const string CorRne = "#d7192d";
+
+    /// <summary>
+    /// Autocarros que param na paragem TIC (cais do terminal): FlixBus no TIC, RNE e STCP na paragem TIC3.
+    /// É o separador "Autocarros TIC" da tabela.
+    /// </summary>
+    public static bool AutocarroTic(LinhaTempoReal l) =>
+        l.Tipo == TipoServico.Autocarro && l.Operador switch
+        {
+            "FlixBus" => l.Paragem == "TIC",
+            OperadorRne => true,
+            "STCP" => string.Equals(l.Paragem, "TIC3", StringComparison.OrdinalIgnoreCase),
+            _ => false
+        };
+
+    /// <summary>
+    /// Circulações da RNE pelo horário registado na aplicação (não há tempo real): hora no TIC do dia <paramref name="dia"/>
+    /// (as passagens trazem os segundos desde a meia-noite desse dia, hora local em <paramref name="fuso"/>).
+    /// </summary>
+    public static IEnumerable<LinhaTempoReal> DoPlaneamento(IEnumerable<SimulacaoPassagem> passagens, DateOnly dia, TimeZoneInfo fuso) =>
+        passagens.Select(p =>
+        {
+            var segundos = p.Chega ? p.InicioSegundos : p.FimSegundos;
+            var local = dia.ToDateTime(TimeOnly.MinValue).AddSeconds(segundos);
+            var hora = new DateTimeOffset(local, fuso.GetUtcOffset(local));
+            return new LinhaTempoReal(
+                $"rne:{p.Id}", OperadorRne, TipoServico.Autocarro, p.Linha ?? p.ViagemId, CorRne, "#ffffff",
+                p.Origem, p.Destino, "TIC", $"TIC Campanhã · {p.Operador} · viagem {p.ViagemId} (horário registado)",
+                p.Chega && p.Parte ? "Passagem" : p.Chega ? "Chegada" : "Partida",
+                hora, hora, null, false, null, false, false);
+        });
 
     public static IEnumerable<LinhaTempoReal> DaMetro(MetroSnapshot s) => s.Partidas.Select(p => new LinhaTempoReal(
         $"metro:{p.TripId}", "Metro do Porto", TipoServico.Metro, p.Linha, p.Cor, p.CorTexto,

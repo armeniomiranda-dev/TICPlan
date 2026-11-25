@@ -1,0 +1,101 @@
+@model List<PlanoResumo>
+@{
+    ViewData["Title"] = "Planos de operação";
+    var noLixo = (int)ViewBag.NoLixo;
+    var semPlano = (int)ViewBag.SemPlano;
+    var anos = (List<int>)ViewBag.Anos;
+    var anoFiltro = (int?)ViewBag.Ano;
+    var geral = (Dictionary<int, (int Circulacoes, int Operadores)>)ViewBag.Geral;
+    string Titular(PlanoOperacao p) => p.Operador is null ? $"#{p.OperadorId}"
+        : (p.Operador.Abreviatura ?? p.Operador.Designacao) + (p.Operador.EGrupo ? " (grupo)" : "");
+}
+<div class="page-header">
+    <h1>Planos de operação</h1>
+    <div class="d-flex gap-2 flex-wrap">
+        <a class="btn btn-outline-primary" asp-controller="Importacoes" asp-action="Excel"><i class="bi bi-file-earmark-spreadsheet"></i> Importar do Excel</a>
+        <a class="btn btn-outline-primary" asp-controller="GtfsFeeds" asp-action="Index"><i class="bi bi-file-earmark-zip"></i> Importar do GTFS</a>
+        <a class="btn btn-outline-danger" asp-action="Lixo"><i class="bi bi-trash3"></i> Caixote de lixo (@noLixo)</a>
+    </div>
+</div>
+
+<p class="text-muted small">
+    Cada <strong>operador</strong> (ou o seu <strong>grupo</strong>, se pertencer a um) tem um <strong>plano de operação por ano</strong>, com o código
+    <code>TIC-Ano-Operador-Número</code> (o operador é o Id do operador ou do grupo). As importações do GTFS vão para o plano do operador do feed;
+    as do Excel, para o plano de cada operador da folha; as circulações criadas à mão ficam no plano em vigor do operador.
+    <strong>Substituir</strong> cria o plano com o número seguinte e o anterior fica "Substituído". O <strong>plano geral</strong> de um ano é a
+    soma dos planos em vigor. O calendário vai de 1 de janeiro a 31 de dezembro, contado pelo dia de chegada ao TIC.
+    Apagar um plano envia-o para o <strong>caixote de lixo</strong>, de onde pode ser restaurado ou apagado definitivamente.
+</p>
+@if (semPlano > 0)
+{
+    <div class="alert alert-secondary small py-2">
+        <i class="bi bi-info-circle"></i> @semPlano circulação(ões) sem plano (manuais ou importadas antes dos planos). Passam para o plano do seu
+        operador quando uma importação tiver o mesmo ID de viagem.
+    </div>
+}
+
+@if (anos.Count > 1)
+{
+    <div class="mb-3 small">
+        <span class="text-muted me-1">Ano:</span>
+        <a asp-action="Index" class="btn btn-sm @(anoFiltro is null ? "btn-secondary" : "btn-outline-secondary")">Todos</a>
+        @foreach (var a in anos)
+        {
+            <a asp-action="Index" asp-route-ano="@a" class="btn btn-sm @(anoFiltro == a ? "btn-secondary" : "btn-outline-secondary")">@a</a>
+        }
+    </div>
+}
+
+@foreach (var grupoAno in Model.GroupBy(r => r.Plano.Ano).OrderByDescending(g => g.Key))
+{
+    var emVigor = grupoAno.Where(r => r.Plano.Estado == EstadoPlano.EmVigor).ToList();
+    var g = geral.GetValueOrDefault(grupoAno.Key);
+    <div class="card mb-3">
+        <div class="card-header d-flex flex-wrap align-items-center gap-3">
+            <strong class="fs-6"><i class="bi bi-journal-bookmark"></i> Plano geral @grupoAno.Key</strong>
+            <span class="small text-muted">@emVigor.Count plano(s) em vigor · <strong>@g.Circulacoes.ToString("N0")</strong> circulações · @g.Operadores operador(es)</span>
+            <a class="btn btn-sm btn-outline-secondary ms-auto" asp-controller="Circulacoes" asp-action="Index" asp-route-anoPlano="@grupoAno.Key"><i class="bi bi-bus-front"></i> Circulações do plano geral</a>
+        </div>
+        <table class="table table-sm table-hover mb-0 small align-middle">
+            <thead>
+                <tr>
+                    <th>Código</th><th>Operador / grupo</th><th>Estado</th><th>Substitui</th>
+                    <th class="text-end">Circulações</th><th class="text-end">Operadores</th><th class="text-end">Importações</th>
+                    <th>Criado</th><th></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var r in grupoAno)
+                {
+                    var p = r.Plano;
+                    <tr class="@(p.Estado == EstadoPlano.EmVigor ? "" : "text-muted")">
+                        <td><a asp-action="Details" asp-route-id="@p.Id" class="fw-semibold text-nowrap">@p.Codigo</a></td>
+                        <td>@Titular(p)</td>
+                        <td><span class="badge plano-@p.Estado">@p.Estado.DisplayName()</span></td>
+                        <td class="text-nowrap">@p.Anterior?.Codigo</td>
+                        <td class="text-end">@r.Circulacoes.ToString("N0")</td>
+                        <td class="text-end">@r.Operadores</td>
+                        <td class="text-end">@r.Importacoes</td>
+                        <td>@p.CriadoEm.ToLocalTime().ToString("dd/MM/yyyy HH:mm") @p.CriadoPor</td>
+                        <td class="text-end text-nowrap">
+                            @if (p.Estado == EstadoPlano.EmVigor)
+                            {
+                                <a class="btn btn-sm btn-outline-secondary" asp-controller="Circulacoes" asp-action="Index" asp-route-planoId="@p.Id" title="Circulações"><i class="bi bi-bus-front"></i></a>
+                            }
+                            <button type="button" class="btn btn-sm btn-outline-danger" title="Apagar (enviar para o caixote de lixo)"
+                                    onclick="appTic.postConfirm('@Url.Action("Apagar", new { id = p.Id })', 'Apagar o plano @p.Codigo? Vai para o caixote de lixo: as @r.Circulacoes circulação(ões) deixam de estar visíveis, mas pode restaurá-lo.')">
+                                <i class="bi bi-trash"></i>
+                            </button>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+@if (Model.Count == 0)
+{
+    <div class="card"><div class="card-body text-muted text-center small">
+        Não há planos de operação@(noLixo > 0 ? " fora do caixote de lixo" : ""). São criados ao importar do GTFS ou do Excel.
+    </div></div>
+}

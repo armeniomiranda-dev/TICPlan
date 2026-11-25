@@ -11,6 +11,7 @@
     {
         ("todos", "Todos", "bi-grid", null),
         ("Autocarro", "Autocarros", "bi-bus-front", TipoServico.Autocarro),
+        ("tic", "Autocarros TIC", "bi-sign-stop", TipoServico.Autocarro),
         ("Comboio", "Comboios", "bi-train-front", TipoServico.Comboio),
         ("Metro", "Metro", "bi-train-lightrail-front", TipoServico.Metro)
     };
@@ -34,6 +35,21 @@
         { AtrasoMinutos: <= -2 } => ("bg-info text-dark", $"{l.AtrasoMinutos} min"),
         _ => ("bg-success", "A horas")
     };
+
+    // Chave do estado para o filtro "Estado" (mesmas regras que Estado()).
+    static string EstadoChave(LinhaTempoReal l) => l switch
+    {
+        { Cancelada: true } => "cancelado",
+        { TempoReal: false } => "horario",
+        { Sentido: SentidoTic.NoTic } => "notic",
+        { Sentido: SentidoTic.Partiu } => "partiu",
+        { AtrasoMinutos: null } => "semdados",
+        { AtrasoMinutos: >= 3 } => "atrasado",
+        { AtrasoMinutos: <= -2 } => "adiantado",
+        _ => "ahoras"
+    };
+
+    var operadoresFiltro = new[] { "FlixBus", TempoRealAgregado.OperadorRne, "STCP", "CP", "Metro do Porto" };
 }
 <div class="page-header">
     <h1><i class="bi bi-broadcast"></i> Tempo real – Campanhã (TIC)</h1>
@@ -113,10 +129,43 @@
                     </select>
                 </form>
             </div>
+            <div class="px-2 py-2 border-bottom d-flex flex-wrap gap-2 align-items-center small" id="filtros-tabela">
+                <div class="input-group input-group-sm" style="max-width: 16rem">
+                    <span class="input-group-text"><i class="bi bi-search"></i></span>
+                    <input type="search" class="form-control" id="filtro-texto" placeholder="Linha, origem, destino, paragem…" aria-label="Pesquisar" />
+                </div>
+                <select class="form-select form-select-sm w-auto" id="filtro-operador" aria-label="Operador">
+                    <option value="">Todos os operadores</option>
+                    @foreach (var o in operadoresFiltro)
+                    {
+                        <option value="@o">@o</option>
+                    }
+                </select>
+                <select class="form-select form-select-sm w-auto" id="filtro-movimento" aria-label="Movimento">
+                    <option value="">Chegadas e partidas</option>
+                    <option value="Chegada">Chegadas</option>
+                    <option value="Partida">Partidas</option>
+                </select>
+                <select class="form-select form-select-sm w-auto" id="filtro-estado" aria-label="Estado">
+                    <option value="">Todos os estados</option>
+                    <option value="atrasado">Atrasados (≥ 3 min)</option>
+                    <option value="ahoras">A horas / adiantados</option>
+                    <option value="notic">Em Campanhã</option>
+                    <option value="cancelado">Cancelados / suprimidos</option>
+                    <option value="temporeal">Só com tempo real</option>
+                    <option value="horario">Só horário</option>
+                </select>
+                <label class="form-check form-check-inline m-0">
+                    <input class="form-check-input" type="checkbox" id="filtro-esconder-passados" /> Esconder já passados
+                </label>
+                <button type="button" class="btn btn-sm btn-outline-secondary py-0" id="filtro-limpar"><i class="bi bi-x-lg"></i> Limpar</button>
+                <span class="ms-auto text-muted" id="filtro-resumo"></span>
+            </div>
             <div class="tabela-tempo-real">
                 <table class="table table-sm table-hover mb-0 align-middle">
                     <thead class="sticky-top">
                         <tr>
+                            <th>Data</th>
                             <th>Prevista</th>
                             <th>Estimada</th>
                             <th>Em</th>
@@ -127,22 +176,38 @@
                             <th>Estado</th>
                         </tr>
                     </thead>
-                    <tbody id="tempo-real-tabelas" data-total="@Model.Linhas.Count"
-                           data-contagens="@string.Join(",", Model.Linhas.GroupBy(l => l.Tipo).Select(g => $"{g.Key}:{g.Count()}"))">
+                    <tbody id="tempo-real-tabelas">
                         @if (Model.Linhas.Count == 0)
                         {
-                            <tr><td colspan="8" class="text-muted text-center py-3">A aguardar dados…</td></tr>
+                            <tr><td colspan="9" class="text-muted text-center py-3">A aguardar dados…</td></tr>
                         }
                         @foreach (var l in Model.Linhas)
                         {
                             var (classe, texto) = Estado(l);
                             var minutos = (int)Math.Round((l.Estimada - agora).TotalMinutes);
                             var passada = l.Sentido == SentidoTic.Partiu || l.Estimada < agora.AddMinutes(-1);
+                            // Data da hora estimada no fuso da própria passagem (a janela de 6 h pode passar a meia-noite).
+                            var dia = DateOnly.FromDateTime(l.Estimada.DateTime);
+                            var hoje = DateOnly.FromDateTime(agora.ToOffset(l.Estimada.Offset).DateTime);
+                            var pesquisa = $"{l.Operador} {l.Linha} {l.Origem} {l.Destino} {l.Paragem} {l.ParagemDescricao}".ToLowerInvariant();
                             <tr class="linha-passagem @(passada ? "text-muted" : "")" data-chave="@l.Chave" data-tipo="@l.Tipo"
+                                data-tic="@(TempoRealAgregado.AutocarroTic(l) ? "1" : "0")" data-operador="@l.Operador"
+                                data-movimento="@l.Movimento" data-estado="@EstadoChave(l)" data-temporeal="@(l.TempoReal ? "1" : "0")"
+                                data-passada="@(passada ? "1" : "0")" data-pesquisa="@pesquisa"
                                 data-posicao="@(l.TemPosicao ? "1" : "0")" title="@l.ParagemDescricao · @l.Movimento">
+                                <td class="text-nowrap small">
+                                    @if (dia == hoje)
+                                    {
+                                        <span class="text-muted">@dia.ToString("dd/MM")</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="badge text-bg-warning" title="@dia.ToString("dddd, dd/MM/yyyy")">@(dia == hoje.AddDays(1) ? "amanhã " : "")@dia.ToString("dd/MM")</span>
+                                    }
+                                </td>
                                 <td class="@(l.Cancelada || l.Estimada != l.Prevista ? "text-decoration-line-through text-muted" : "")">@l.Prevista.ToString("HH:mm")</td>
                                 <td class="fw-semibold">@(l.Cancelada ? "–" : l.Estimada.ToString("HH:mm"))</td>
-                                <td class="text-nowrap small">@(passada ? "" : minutos <= 0 ? "agora" : $"{minutos} min")</td>
+                                <td class="text-nowrap small">@(passada ? "" : minutos <= 0 ? "agora" : minutos < 60 ? $"{minutos} min" : $"{minutos / 60} h {minutos % 60:00}")</td>
                                 <td class="text-nowrap">
                                     <i class="bi @IconeTipo(l.Tipo)"></i> @l.Operador
                                     @if (l.TemPosicao) { <i class="bi bi-geo-alt-fill text-primary small" title="Com posição GPS"></i> }
@@ -154,13 +219,17 @@
                             </tr>
                         }
                     </tbody>
+                    <tbody id="tempo-real-vazio" class="d-none">
+                        <tr><td colspan="9" class="text-muted text-center py-3">Nenhuma passagem corresponde aos filtros.</td></tr>
+                    </tbody>
                 </table>
             </div>
         </div>
         <p class="text-muted small mt-2">
             Ordenado pela hora estimada em Campanhã (inclui os últimos 15 min). Fontes: API pública da FlixBus; STCP: Urban Platform
             (FIWARE) da Porto Digital e GTFS dos dados abertos da Câmara do Porto (atraso estimado pela posição); CP: comboios.live;
-            Metro do Porto: GTFS oficial (sem tempo real) e estado das linhas do site da Metro.
+            Metro do Porto: GTFS oficial (sem tempo real) e estado das linhas do site da Metro; RNE: horário registado nas circulações
+            (sem tempo real). "Autocarros TIC" mostra só quem para no terminal: FlixBus, RNE e STCP na paragem TIC3.
         </p>
     </div>
 </div>
@@ -178,6 +247,7 @@
             box-shadow: 0 .25rem .75rem rgba(0,0,0,.15); }
         #tempo-real-mapa { height: 420px; }
         .tabela-tempo-real { max-height: 70vh; overflow: auto; }
+        .tabela-tempo-real thead.sticky-top { z-index: 2; }
         .tabela-tempo-real thead th { background: var(--bs-body-bg); box-shadow: inset 0 -1px 0 var(--bs-border-color); }
         .linha-passagem { cursor: pointer; }
         .linha-passagem.selecionada > td { background: rgba(13,110,253,.12) !important; }

@@ -2,6 +2,8 @@
 @{
     ViewData["Title"] = "Paragens";
     var isAdmin = User.IsInRole(Roles.Admin);
+    var pontos = Model.Where(p => p.Latitude is not null && p.Longitude is not null)
+        .Select(p => new { p.Id, p.Codigo, p.Nome, Lat = p.Latitude, Lon = p.Longitude });
 }
 <div class="page-header">
     <h1>Paragens</h1>
@@ -16,11 +18,27 @@
     <partial name="_GridActions" model="@("Paragens")" />
 }
 
+<div class="card mb-3">
+    <div class="card-header d-flex align-items-center gap-2 small py-1">
+        <span class="fw-semibold"><i class="bi bi-geo-alt"></i> Mapa</span>
+        <span id="mapaEstado" class="text-muted ms-auto"></span>
+        <button type="button" id="mapaLimpar" class="btn btn-sm btn-outline-secondary py-0 d-none" title="Limpar a pesquisa e os filtros da tabela">
+            <i class="bi bi-x-circle"></i> Limpar filtro
+        </button>
+    </div>
+    <div class="position-relative">
+        <div id="mapaParagens" style="height: 420px"></div>
+        <div id="mapaPopup" class="bg-body border rounded shadow-sm small px-2 py-1" style="position:absolute; pointer-events:none; display:none; z-index:10; white-space:nowrap"></div>
+    </div>
+</div>
+
 <ejs-grid id="grid" dataSource="@Model" allowPaging="true" allowSorting="true" allowFiltering="true" allowExcelExport="true"
-          toolbar="@(new List<string> { "Search", "ExcelExport" })" toolbarClick="appTic.gridToolbarClick">
+          toolbar="@(new List<string> { "Search", "ExcelExport" })" toolbarClick="appTic.gridToolbarClick"
+          rowSelected="paragensMapa.linhaSelecionada" actionComplete="paragensMapa.gridAtualizada">
     <e-grid-filtersettings type="Excel"></e-grid-filtersettings>
     <e-grid-pagesettings pageSize="25"></e-grid-pagesettings>
     <e-grid-columns>
+        <e-grid-column field="Id" visible="false" isPrimaryKey="true"></e-grid-column>
         <e-grid-column field="Codigo" headerText="Código" width="120"></e-grid-column>
         <e-grid-column field="Nome" headerText="Nome" width="260"></e-grid-column>
         <e-grid-column field="Latitude" headerText="Latitude" format="N6" textAlign="Right" width="120"></e-grid-column>
@@ -30,3 +48,146 @@
         <e-grid-column headerText="" template="#acoesTemplate" visible="@isAdmin" width="100" allowFiltering="false" allowSorting="false"></e-grid-column>
     </e-grid-columns>
 </ejs-grid>
+
+@section Head {
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ol@10.2.1/ol.css" />
+}
+
+@section Scripts {
+    <script src="https://cdn.jsdelivr.net/npm/ol@10.2.1/dist/ol.js"></script>
+    <script>
+        // Mapa OpenLayers das paragens: acompanha os filtros/pesquisa da tabela e centra na linha selecionada.
+        window.paragensMapa = (function () {
+            const pontos = @Json.Serialize(pontos);
+            const total = @Model.Count;
+            const el = document.getElementById('mapaParagens');
+            const popup = document.getElementById('mapaPopup');
+            const estado = document.getElementById('mapaEstado');
+            const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+            const estiloNormal = new ol.style.Style({
+                image: new ol.style.Circle({ radius: 5, fill: new ol.style.Fill({ color: '#fff' }), stroke: new ol.style.Stroke({ color: '#0d6efd', width: 2 }) })
+            });
+            const estiloSelecionado = new ol.style.Style({
+                image: new ol.style.Circle({ radius: 8, fill: new ol.style.Fill({ color: '#ffc107' }), stroke: new ol.style.Stroke({ color: '#dc3545', width: 3 }) }),
+                zIndex: 10
+            });
+            let selecionado = null;
+
+            const fonte = new ol.source.Vector();
+            const porId = new Map();
+            for (const p of pontos) {
+                const f = new ol.Feature({ geometry: new ol.geom.Point(ol.proj.fromLonLat([Number(p.Lon), Number(p.Lat)])) });
+                f.setProperties({ Id: p.Id, Codigo: p.Codigo, Nome: p.Nome });
+                porId.set(p.Id, f);
+                fonte.addFeature(f);
+            }
+            const camada = new ol.layer.Vector({ source: fonte, style: f => f.get('Id') === selecionado ? estiloSelecionado : estiloNormal });
+            const mapa = new ol.Map({
+                target: el,
+                layers: [new ol.layer.Tile({ source: new ol.source.OSM() }), camada],
+                view: new ol.View({ center: ol.proj.fromLonLat([-8.61, 41.15]), zoom: 11 })
+            });
+
+            function ajustar() {
+                if (!fonte.getFeatures().length) return;
+                mapa.getView().fit(fonte.getExtent(), { padding: [30, 30, 30, 30], maxZoom: 16, duration: 250 });
+            }
+            function atualizarEstado() {
+                const n = fonte.getFeatures().length, sem = total - pontos.length;
+                estado.textContent = `${n} paragem${n === 1 ? '' : 's'} no mapa` + (sem > 0 ? ` · ${sem} sem coordenadas` : '');
+            }
+            atualizarEstado();
+            ajustar();
+
+            mapa.on('pointermove', e => {
+                if (e.dragging) return;
+                const f = mapa.forEachFeatureAtPixel(e.pixel, f => f, { hitTolerance: 4 });
+                if (!f) { popup.style.display = 'none'; el.style.cursor = ''; return; }
+                el.style.cursor = 'pointer';
+                popup.innerHTML = `<strong>${esc(f.get('Codigo'))}</strong> – ${esc(f.get('Nome'))}`;
+                popup.style.left = (e.pixel[0] + 12) + 'px';
+                popup.style.top = (e.pixel[1] + 12) + 'px';
+                popup.style.display = 'block';
+            });
+            el.addEventListener('mouseleave', () => popup.style.display = 'none');
+
+            const grid = () => document.getElementById('grid')?.ej2_instances?.[0];
+            const btnLimpar = document.getElementById('mapaLimpar');
+            const mostrarLimpar = v => btnLimpar.classList.toggle('d-none', !v);
+
+            // Limpa a pesquisa, os filtros e a seleção da tabela (o mapa volta a mostrar todas as paragens).
+            btnLimpar.addEventListener('click', () => {
+                const g = grid();
+                selecionado = null;
+                camada.changed();
+                if (g) {
+                    g.clearSelection();
+                    if (g.filterSettings.columns.length) g.clearFiltering();
+                    if ((g.searchSettings.key ?? '') !== '') g.search('');
+                }
+                const caixa = document.getElementById('grid_searchbar');
+                if (caixa) caixa.value = '';
+                fonte.clear();
+                fonte.addFeatures([...porId.values()]);
+                atualizarEstado();
+                ajustar();
+                mostrarLimpar(false);
+            });
+
+            // Clicar no mapa filtra a tabela pelas paragens (Id) num raio de 50 m do ponto clicado
+            // (ou da paragem clicada). Procura em todas as paragens, não só nas visíveis.
+            const RAIO_M = 50;
+            mapa.on('singleclick', e => {
+                const f = mapa.forEachFeatureAtPixel(e.pixel, f => f, { hitTolerance: 4 });
+                const centro = ol.proj.toLonLat(f ? f.getGeometry().getCoordinates() : e.coordinate);
+                const perto = [...porId.values()].filter(p =>
+                    ol.sphere.getDistance(centro, ol.proj.toLonLat(p.getGeometry().getCoordinates())) <= RAIO_M);
+                if (!perto.length) return;
+                const ids = new Set(perto.map(p => p.get('Id')));
+
+                selecionado = f ? f.get('Id') : null;
+                camada.changed();
+                fonte.clear();
+                fonte.addFeatures(perto);
+                atualizarEstado();
+                mostrarLimpar(true);
+
+                const g = grid();
+                if (!g) return;
+                const caixa = document.getElementById('grid_searchbar');
+                if (caixa) caixa.value = '';
+                g.setProperties({
+                    searchSettings: { key: '' },
+                    filterSettings: { columns: [...ids].map(id => ({ field: 'Id', operator: 'equal', value: id, predicate: 'or', matchCase: false })) }
+                });
+            });
+
+            return {
+                linhaSelecionada: function (args) {
+                    const f = porId.get(args.data?.Id);
+                    selecionado = f ? args.data.Id : null;
+                    camada.changed();
+                    if (f) mostrarLimpar(true);
+                    if (f) mapa.getView().animate({ center: f.getGeometry().getCoordinates(), zoom: Math.max(mapa.getView().getZoom(), 16), duration: 300 });
+                },
+                gridAtualizada: function (args) {
+                    if (args.requestType !== 'filtering' && args.requestType !== 'searching') return;
+                    const g = grid();
+                    if (!g) return;
+                    const temFiltro = g.filterSettings.columns.length > 0 || (g.searchSettings.key ?? '') !== '';
+                    const visiveis = temFiltro ? new Set(g.getFilteredRecords().map(r => r.Id)) : null;
+                    const novas = [...porId].filter(([id]) => !visiveis || visiveis.has(id)).map(([, f]) => f);
+                    mostrarLimpar(temFiltro || selecionado != null);
+                    // Mesmo conjunto (p.ex. filtro vindo de um clique no mapa): mantém a vista atual.
+                    const atuais = new Set(fonte.getFeatures());
+                    if (novas.length === atuais.size && novas.every(f => atuais.has(f))) return;
+                    fonte.clear();
+                    fonte.addFeatures(novas);
+                    atualizarEstado();
+                    ajustar();
+                }
+            };
+        })();
+    </script>
+}

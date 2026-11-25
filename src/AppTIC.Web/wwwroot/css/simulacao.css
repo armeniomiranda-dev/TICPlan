@@ -39,8 +39,17 @@
 .sim-trip select { font-size: .75rem; }
 .sim-empty { color: #94a3b8; font-size: .85rem; }
 .sim-dispatch-form { display: grid; gap: .45rem; margin-top: .65rem; }
-.sim-dispatch-form label { display: grid; gap: .2rem; font-size: .75rem; color: #cbd5e1; }
-.sim-dispatch-form input, .sim-dispatch-form select { width: 100%; }
+.sim-dispatch-linha { display: grid; grid-template-columns: minmax(7rem, 1.2fr) minmax(7rem, 1.2fr) minmax(7.5rem, 1fr) minmax(7.5rem, 1fr); gap: .45rem; align-items: end; }
+@media (max-width: 640px) { .sim-dispatch-linha { grid-template-columns: 1fr 1fr; } }
+.sim-dispatch-linha > label, .sim-dispatch-hora { display: grid; gap: .2rem; font-size: .75rem; color: #cbd5e1; min-width: 0; }
+.sim-dispatch-hora > label { font-size: .75rem; color: #cbd5e1; margin: 0; }
+.sim-dispatch-linha input:not(.e-input), .sim-dispatch-linha select { width: 100%; background: #1e293b; color: #f8fafc; border: 1px solid #475569; border-radius: .4rem; padding: .3rem .5rem; font-size: .8rem; height: 2rem; }
+.sim-dispatch-hora .e-input-group { background: #1e293b !important; border-color: #475569 !important; border-radius: .4rem; height: 2rem; }
+.sim-dispatch-hora .e-input-group input.e-input { color: #f8fafc !important; background: transparent !important; font-size: .8rem; }
+.sim-dispatch-hora .e-input-group .e-input-group-icon { background: transparent !important; color: #cbd5e1 !important; border-color: #475569 !important; }
+.sim-dispatch-ajuda { display: grid; grid-template-columns: max-content 1fr; gap: .25rem .6rem; margin: .2rem 0 0; padding: .5rem .6rem; border-radius: .4rem; background: #0f172a; border: 1px solid #334155; font-size: .72rem; color: #cbd5e1; }
+.sim-dispatch-ajuda dt { font-weight: 600; color: #f8fafc; }
+.sim-dispatch-ajuda dd { margin: 0; }
 .sim-dispatch-actions { display: flex; gap: .4rem; flex-wrap: wrap; margin-top: .25rem; }
 .sim-dispatch-actions button, #sim-events-clear { background: #1e293b; color: #f8fafc; border: 1px solid #475569; border-radius: .4rem; padding: .35rem .55rem; font-size: .75rem; }
 .sim-dispatch-actions button:hover, #sim-events-clear:hover { background: #2563eb; }

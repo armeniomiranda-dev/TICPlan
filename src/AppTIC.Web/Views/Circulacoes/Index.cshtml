@@ -6,6 +6,7 @@
 }
 <div class="page-header">
     <h1>Circulações</h1>
+    <a class="btn btn-outline-secondary ms-auto" asp-action="Rotacoes" title="Autocarros que terminam uma viagem e iniciam outra sem sair do TIC"><i class="bi bi-arrow-repeat"></i> Desdobramentos no TIC</a>
     @if (isAdmin)
     {
         <a class="btn btn-primary" asp-action="Create"><i class="bi bi-plus-lg"></i> Nova circulação</a>
@@ -21,6 +22,22 @@
     <div class="alert alert-info py-2 small d-flex align-items-center gap-2">
         <i class="bi bi-funnel"></i>
         <span>A mostrar só as circulações da <a asp-controller="Importacoes" asp-action="Details" asp-route-id="@importacaoId" class="alert-link">importação #@importacaoId</a>.</span>
+        <a asp-action="Index" class="ms-auto">Ver todas</a>
+    </div>
+}
+@if (ViewBag.AnoPlano is int anoGeral)
+{
+    <div class="alert alert-info py-2 small d-flex align-items-center gap-2">
+        <i class="bi bi-funnel"></i>
+        <span>A mostrar o <a asp-controller="PlanosOperacao" asp-action="Index" asp-route-ano="@anoGeral" class="alert-link">plano geral de @anoGeral</a> (planos em vigor de todos os operadores).</span>
+        <a asp-action="Index" class="ms-auto">Ver todas</a>
+    </div>
+}
+@if (ViewBag.Plano is AppTIC.Web.Models.Domain.PlanoOperacao planoFiltro)
+{
+    <div class="alert alert-info py-2 small d-flex align-items-center gap-2">
+        <i class="bi bi-funnel"></i>
+        <span>A mostrar só as circulações do <a asp-controller="PlanosOperacao" asp-action="Details" asp-route-id="@planoFiltro.Id" class="alert-link">plano @planoFiltro.Codigo</a>.</span>
         <a asp-action="Index" class="ms-auto">Ver todas</a>
     </div>
 }

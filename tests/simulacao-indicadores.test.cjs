@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+require('./terminal-fixture.cjs');
 const planta = require('../src/AppTIC.Web/wwwroot/js/simulacao-planta.js');
 const { calcular, uniaoPorHora } = require('../src/AppTIC.Web/wwwroot/js/simulacao-indicadores.js');
 
@@ -38,15 +39,16 @@ test('rotação, permanência, ocupação e processamento do plano', () => {
 
 test('filas e bloqueio do canal vêm dos horários da animação', () => {
     const cais = id => planta.cais.find(c => c.id === id);
-    const passagens = [1, 2, 3].map(c => ({ id: 'a' + c, inicio: 10 * H, fim: 11 * H, cais: c, limiteMinutos: null }));
+    // Dois cais de entrada direta e dois lugares de marcha atrás (P1 e P2): só estes bloqueiam o canal, 34 s cada.
+    const passagens = [1, 2, 9, 10].map(c => ({ id: 'a' + c, inicio: 10 * H, fim: 11 * H, cais: c, limiteMinutos: null }));
     const filas = planta.filas(passagens.map(p => ({ ...p, cais: cais(p.cais) })));
     const k = calcular({ passagens, totalCais: 17, filas });
     const intervalo = planta.ESPACAMENTO / planta.VELOCIDADE;
 
-    assert.ok(Math.abs(k.filaEntradaMaxima - 2 * intervalo) < 1e-9);
-    assert.ok(Math.abs(k.filaEntradaMedia - intervalo) < 1e-9);
-    assert.ok(Math.abs(k.filaSaidaMaxima - 2 * intervalo) < 1e-9);
-    assert.ok(k.bloqueioMaximoHora > 0 && k.bloqueioMaximoHora <= 6 * 64 / planta.VELOCIDADE + 1e-9);
+    assert.ok(Math.abs(k.filaEntradaMaxima - 3 * intervalo) < 1e-9);
+    assert.ok(Math.abs(k.filaEntradaMedia - 1.5 * intervalo) < 1e-9);
+    assert.ok(Math.abs(k.filaSaidaMaxima - 3 * intervalo) < 1e-9);
+    assert.ok(k.bloqueioMaximoHora > 34 && k.bloqueioMaximoHora <= 68 + 1e-9);
     assert.equal(k.horaBloqueioMaximo, 10);
     assert.equal(k.desvio, null);
 });

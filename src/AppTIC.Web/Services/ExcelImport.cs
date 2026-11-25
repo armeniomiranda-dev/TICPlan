@@ -24,7 +24,8 @@ public record ExcelImportResultado(int OperadoresNovos, int ParagensNovas, int P
 /// Importa operadores, paragens, circulações (com percurso) e calendário a partir da folha Excel de planeamento.
 /// Operador ↔ NIF; Paragem ↔ paragem_id (Código); Circulação ↔ viagem_id (ID de viagem). Voltar a importar atualiza os existentes.
 /// </summary>
-public class ExcelImportService(ApplicationDbContext db, IOptions<GtfsOptions> options, IActivityLog log, NumeracaoService numeracao)
+public class ExcelImportService(ApplicationDbContext db, IOptions<GtfsOptions> options, IActivityLog log, NumeracaoService numeracao,
+    PlanoOperacaoService planos)
 {
     private const int MaxConflitos = 50;
 
@@ -34,9 +35,32 @@ public class ExcelImportService(ApplicationDbContext db, IOptions<GtfsOptions> o
         Dictionary<string, Paragem> Paragens,
         List<(ExcelCirculacao Excel, Circulacao? Existente, string? Conflito)> Linhas);
 
-    public async Task<ExcelImportPreview> PreverAsync(Importacao importacao, ExcelDados dados, CancellationToken ct = default)
+    /// <summary>Dias de calendário da circulação dentro do ano do plano (1 jan – 31 dez).</summary>
+    public static SortedSet<DateOnly> DiasNoAno(ExcelCirculacao x, int ano) =>
+        x.Dias.GetViewBetween(PlanoOperacao.InicioAno(ano), PlanoOperacao.FimAno(ano));
+
+    /// <summary>
+    /// Destino efetivo: no Excel cada operador/grupo vai para o seu plano (não há um plano selecionado); depois de
+    /// aplicada, a importação volta sempre aos planos em vigor do mesmo ano.
+    /// </summary>
+    public static DestinoPlano DestinoEfetivo(Importacao importacao, DestinoPlano destino) =>
+        importacao.AnoPlano is { } ano ? new DestinoPlano(ModoPlano.ImportarNoSelecionado, ano, null) : destino with { PlanoId = null };
+
+    /// <summary>Operadores/grupos (titulares dos planos) já existentes que constam da folha.</summary>
+    public async Task<List<int>> TitularesAsync(string ownerId, ExcelDados dados, CancellationToken ct = default)
     {
-        var plano = await PlanearAsync(importacao.OwnerId, dados, seguir: false, ct);
+        var nifs = dados.Circulacoes.Select(c => c.Nif).Where(n => n.Length > 0).Distinct().ToList();
+        return await db.Operadores.Where(o => o.OwnerId == ownerId && nifs.Contains(o.Nif!))
+            .Select(o => o.GrupoId ?? o.Id).Distinct().ToListAsync(ct);
+    }
+
+    /// <param name="destino">Plano(s) de operação: os dias fora do ano não são importados.</param>
+    public async Task<ExcelImportPreview> PreverAsync(Importacao importacao, ExcelDados dados, DestinoPlano destino, CancellationToken ct = default)
+    {
+        destino = DestinoEfetivo(importacao, destino);
+        var ano = destino.Ano;
+        var planoIds = await planos.PlanosExistentesAsync(destino, await TitularesAsync(importacao.OwnerId, dados, ct), ct);
+        var plano = await PlanearAsync(importacao.OwnerId, dados, planoIds, seguir: false, ct);
 
         int paragensNovas = 0, paragensAtualizar = 0, paragensIguais = 0;
         foreach (var p in dados.Paragens.Values)
@@ -53,7 +77,7 @@ public class ExcelImportService(ApplicationDbContext db, IOptions<GtfsOptions> o
                 : g.First().Excel.OperadorNome ?? g.Key;
             var validas = g.Where(l => l.Conflito is null).ToList();
             return new ExcelImportOperadorPreview(g.Key, nome, o is null, g.Count(), validas.Count(l => l.Existente is null),
-                validas.Count(l => l.Existente is not null), g.Count() - validas.Count, validas.Sum(l => l.Excel.Dias.Count));
+                validas.Count(l => l.Existente is not null), g.Count() - validas.Count, validas.Sum(l => DiasNoAno(l.Excel, ano).Count));
         }).OrderBy(o => o.Nome, StringComparer.CurrentCultureIgnoreCase).ToList();
 
         var conflitos = plano.Linhas.Where(l => l.Conflito is not null)
@@ -65,8 +89,15 @@ public class ExcelImportService(ApplicationDbContext db, IOptions<GtfsOptions> o
         var ausentes = importacao.Id == 0 ? 0
             : await db.Circulacoes.CountAsync(c => c.ImportacaoId == importacao.Id && !ids.Contains(c.ViagemId), ct);
 
+        var (inicio, fim) = dados.Inicio is null ? (null, null) : LimitarAoAno(dados, ano);
         return new ExcelImportPreview(operadores.Count(o => o.Novo), paragensNovas, paragensAtualizar, paragensIguais,
-            operadores, conflitos, dados.Avisos, dados.Inicio, dados.Fim, operadores.Sum(o => o.Dias), ausentes);
+            operadores, conflitos, dados.Avisos, inicio, fim, operadores.Sum(o => o.Dias), ausentes);
+    }
+
+    private static (DateOnly?, DateOnly?) LimitarAoAno(ExcelDados dados, int ano)
+    {
+        var (i, f) = PlanoOperacaoService.LimitarAoAno(ano, dados.Inicio, dados.Fim);
+        return f < i ? (null, null) : (i, f);
     }
 
     /// <summary>
@@ -74,12 +105,22 @@ public class ExcelImportService(ApplicationDbContext db, IOptions<GtfsOptions> o
     /// dias dentro do intervalo do calendário da folha) e marca-as com o Id da importação.
     /// Com <paramref name="removerAusentes"/>, elimina as circulações desta importação que já não constam do ficheiro.
     /// </summary>
-    public async Task<ExcelImportResultado> AplicarAsync(Importacao importacao, ExcelDados dados, bool removerAusentes, CancellationToken ct = default)
+    /// <param name="destino">Planos de operação: cada operador (ou o seu grupo) vai para o seu plano do ano. Substituir:
+    /// plano novo para cada operador/grupo da folha. Importar: o plano em vigor de cada um (criado se não existir).
+    /// Depois da primeira aplicação, volta sempre aos planos em vigor do mesmo ano.</param>
+    /// <remarks>Os dias são limitados ao ano do plano (1 jan – 31 dez); o dia de uma circulação é o da chegada ao TIC
+    /// (a partida pode ser no dia seguinte, mesmo que seja já 1 jan do ano seguinte).</remarks>
+    public async Task<ExcelImportResultado> AplicarAsync(Importacao importacao, ExcelDados dados, bool removerAusentes,
+        DestinoPlano destino, CancellationToken ct = default)
     {
         var hoje = DateOnly.FromDateTime(DateTime.Today);
         var owner = importacao.OwnerId;
+        destino = DestinoEfetivo(importacao, destino);
+        var ano = destino.Ano;
+        var (inicioAno, fimAno) = LimitarAoAno(dados, ano);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        var plano = await PlanearAsync(owner, dados, seguir: true, ct);
+        var planoIds = await planos.PlanosExistentesAsync(destino, await TitularesAsync(owner, dados, ct), ct);
+        var plano = await PlanearAsync(owner, dados, planoIds, seguir: true, ct);
         var aImportar = plano.Linhas.Where(l => l.Conflito is null).ToList();
 
         // 1) Operadores em falta (os existentes não são alterados)
@@ -118,16 +159,26 @@ public class ExcelImportService(ApplicationDbContext db, IOptions<GtfsOptions> o
         }
         await db.SaveChangesAsync(ct);
 
+        // Plano de operação de cada operador/grupo (os operadores novos já têm Id).
+        var planosPorTitular = new Dictionary<int, PlanoOperacao>();
+        foreach (var titular in aImportar.Select(l => PlanoOperacao.Titular(plano.Operadores[l.Excel.Nif])).Distinct())
+            planosPorTitular[titular] = await planos.ResolverAsync(destino, titular,
+                $"importação Excel #{importacao.Id} \"{importacao.Nome}\"", ct);
+        importacao.AnoPlano = ano;
+
         // 3) Circulações existentes: substitui o percurso e os dias dentro do intervalo do calendário da folha
         var idsAtualizar = aImportar.Where(l => l.Existente is not null).Select(l => l.Existente!.Id).ToList();
         await db.Percursos.Where(p => idsAtualizar.Contains(p.CirculacaoId)).ExecuteDeleteAsync(ct);
-        if (dados.Inicio is { } inicio && dados.Fim is { } fim)
-            await db.CirculacaoDias.Where(d => idsAtualizar.Contains(d.CirculacaoId) && d.Data >= inicio && d.Data <= fim).ExecuteDeleteAsync(ct);
+        // (e os dias fora do ano do plano: o calendário de um plano fica sempre entre 1 jan e 31 dez)
+        var (jan1, dez31) = (PlanoOperacao.InicioAno(ano), PlanoOperacao.FimAno(ano));
+        var (de, ate) = (inicioAno ?? DateOnly.MaxValue, fimAno ?? DateOnly.MinValue);
+        await db.CirculacaoDias.Where(d => idsAtualizar.Contains(d.CirculacaoId)
+            && ((d.Data >= de && d.Data <= ate) || d.Data < jan1 || d.Data > dez31)).ExecuteDeleteAsync(ct);
 
         // 4) Circulações, percurso e calendário
         int novas = 0, totalDias = 0;
         // Declarações (id_DCP): Ano.Numero.Versao; sem ano no ficheiro, vale o ano do calendário da folha.
-        var anoDcp = dados.Inicio?.Year ?? hoje.Year;
+        var anoDcp = ano;
         var declaracoes = new Dictionary<(int, int), Declaracao>();
         var ticPorOperador = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
         foreach (var (x, existente, _) in aImportar)
@@ -163,6 +214,7 @@ public class ExcelImportService(ApplicationDbContext db, IOptions<GtfsOptions> o
             c.TempoEmbarqueMinutos = x.TempoEmbarqueMinutos;
             if (x.Comentarios is not null || existente is null) c.Comentarios = x.Comentarios ?? $"Importado do Excel \"{importacao.NomeFicheiro}\".";
             c.Importacao = importacao;
+            c.PlanoOperacao = planosPorTitular[PlanoOperacao.Titular(operador)];
 
             // Percurso a partir da paragem do TIC (inclusive), como na importação do GTFS.
             if (!ticPorOperador.TryGetValue(x.Nif, out var tic))
@@ -170,11 +222,12 @@ public class ExcelImportService(ApplicationDbContext db, IOptions<GtfsOptions> o
             var noTic = Math.Max(0, x.Percurso.FindIndex(tic.Contains));
             c.Percurso = x.Percurso.Skip(noTic).Select((p, i) => new PercursoParagem { Sequencia = i + 1, Paragem = plano.Paragens[p] }).ToList();
 
-            totalDias += x.Dias.Count;
-            c.Dias = x.Dias.Select(d => new CirculacaoDia { Data = d }).ToList();
+            var dias = DiasNoAno(x, ano);
+            totalDias += dias.Count;
+            c.Dias = dias.Select(d => new CirculacaoDia { Data = d }).ToList();
             // Horas no TIC para o período dos dias importados; os períodos editados à mão mantêm-se.
-            if (x.Dias.Count > 0)
-                HorariosTic.Definir(c, x.Dias.Min, x.Dias.Max, x.Chegada, x.Partida, OrigemHorario.Excel, hoje, manterManuais: true);
+            if (dias.Count > 0)
+                HorariosTic.Definir(c, dias.Min, dias.Max, x.Chegada, x.Partida, OrigemHorario.Excel, hoje, manterManuais: true);
             else if (c.HorariosTic.Count == 0)
             {
                 c.Chegada = x.Chegada;
@@ -188,8 +241,8 @@ public class ExcelImportService(ApplicationDbContext db, IOptions<GtfsOptions> o
         importacao.Estado = ImportacaoEstado.Aplicada;
         importacao.AplicadaEm = DateTime.UtcNow;
         importacao.Aplicacoes++;
-        importacao.DataInicio = dados.Inicio;
-        importacao.DataFim = dados.Fim;
+        importacao.DataInicio = inicioAno;
+        importacao.DataFim = fimAno;
         importacao.NumOperadores = aImportar.Select(l => l.Excel.Nif).Distinct(StringComparer.OrdinalIgnoreCase).Count();
         importacao.NumParagens = dados.Paragens.Count;
         importacao.NumCirculacoes = aImportar.Count;
@@ -210,15 +263,15 @@ public class ExcelImportService(ApplicationDbContext db, IOptions<GtfsOptions> o
         var r = new ExcelImportResultado(operadoresNovos, paragensNovas, paragensAtualizadas, novas, aImportar.Count - novas,
             plano.Linhas.Count - aImportar.Count, removidas, totalDias);
         await log.LogAsync(CategoriaRegisto.Importacao, "Importação Excel",
-            $"Importação #{importacao.Id} \"{importacao.Nome}\" ({importacao.NomeFicheiro}) aplicada: operadores {r.OperadoresNovos} novos; "
+            $"Importação #{importacao.Id} \"{importacao.Nome}\" ({importacao.NomeFicheiro}) aplicada nos planos {string.Join(", ", planosPorTitular.Values.Select(p => p.Codigo))}: operadores {r.OperadoresNovos} novos; "
             + $"paragens {r.ParagensNovas} novas / {r.ParagensAtualizadas} atualizadas; circulações {r.CirculacoesNovas} novas / "
             + $"{r.CirculacoesAtualizadas} atualizadas / {r.Ignoradas} ignoradas (conflito) / {r.Removidas} removidas; {r.Dias} dias de calendário"
-            + (dados.Inicio is { } i ? $" ({i:dd/MM/yyyy}–{dados.Fim:dd/MM/yyyy})." : "."),
+            + (inicioAno is { } i ? $" ({i:dd/MM/yyyy}–{fimAno:dd/MM/yyyy})." : "."),
             r.Ignoradas > 0 ? NivelRegisto.Aviso : NivelRegisto.Info, ownerId: owner);
         return r;
     }
 
-    private async Task<Plano> PlanearAsync(string ownerId, ExcelDados dados, bool seguir, CancellationToken ct)
+    private async Task<Plano> PlanearAsync(string ownerId, ExcelDados dados, IReadOnlyCollection<int> planoIds, bool seguir, CancellationToken ct)
     {
         var nifs = dados.Circulacoes.Select(c => c.Nif).Where(n => n.Length > 0).Distinct().ToList();
         var operadores = (await Seguir(db.Operadores.Where(o => o.OwnerId == ownerId && nifs.Contains(o.Nif!)), seguir).ToListAsync(ct))
@@ -231,7 +284,9 @@ public class ExcelImportService(ApplicationDbContext db, IOptions<GtfsOptions> o
 
         var ids = dados.Circulacoes.Select(c => c.ViagemId).Distinct().ToList();
         var consulta = db.Circulacoes.Where(c => c.OwnerId == ownerId && ids.Contains(c.ViagemId));
-        var existentes = await (seguir ? consulta.Include(c => c.HorariosTic) : consulta.AsNoTracking()).ToDictionaryAsync(c => c.ViagemId, ct);
+        // Só as circulações dos planos de destino (e as antigas sem plano, que passam para o plano do seu operador).
+        var existentes = await PlanoOperacaoService.CirculacoesDoPlanoAsync(
+            seguir ? consulta.Include(c => c.HorariosTic) : consulta.AsNoTracking(), planoIds, ct);
 
         var linhas = new List<(ExcelCirculacao, Circulacao?, string?)>(dados.Circulacoes.Count);
         foreach (var x in dados.Circulacoes)

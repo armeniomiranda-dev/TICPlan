@@ -1,0 +1,88 @@
+@model EncaixeVista
+@{
+    var r = Model.Resultado;
+    var (classe, icone, titulo) = r.Veredicto switch
+    {
+        VeredictoEncaixe.CabeComoPedido => ("alert-success", "bi-check-circle", "Cabe à hora pedida"),
+        VeredictoEncaixe.CabeNoutraHora => ("alert-warning", "bi-clock-history", "Cabe noutra hora"),
+        VeredictoEncaixe.CabeReorganizandoCais => ("alert-warning", "bi-arrow-left-right", "Cabe se outras circulações mudarem de cais"),
+        VeredictoEncaixe.CabeEmParte => ("alert-danger", "bi-exclamation-triangle", "Só cabe em parte dos dias"),
+        VeredictoEncaixe.NaoCabe => ("alert-danger", "bi-x-circle", "Não cabe"),
+        _ => ("alert-secondary", "bi-info-circle", "Sem dados para verificar")
+    };
+    string D(DateOnly d) => d.ToString("dd/MM/yyyy");
+    string Dias(IReadOnlyList<DateOnly> dias, int max = 6) =>
+        string.Join(", ", dias.Take(max).Select(D)) + (dias.Count > max ? $" e mais {dias.Count - max}" : "");
+    string Desvio(int m) => m == 0 ? "hora pedida" : (m > 0 ? $"+{m} min" : $"−{-m} min");
+}
+<div class="alert @classe small mb-2">
+    <div class="fw-semibold"><i class="bi @icone"></i> @titulo</div>
+    <div>@r.Mensagem</div>
+    @if (r.DiasAvaliados > 0)
+    {
+        <div class="text-muted mt-1">
+            @r.DiasAvaliados dia(s) avaliado(s) de @(Model.Primeiro is { } a ? D(a) : "–") a @(Model.Ultimo is { } b ? D(b) : "–")
+            (@r.Padroes padrão(ões) de planeamento diferente(s)) · simulação @Model.Modo.DisplayName()
+            @if (r.Categoria is { } cat && Model.Modo != ModoEncaixe.Livre) { <text>· categoria @EsquemaEncaixe.Nome(cat)</text> }
+            · permanência @Model.PermanenciaMinutos min
+            · janela ±@Model.JanelaMinutos min.
+        </div>
+    }
+</div>
+
+@if (r.Sugestoes.Count > 0)
+{
+    <div class="table-responsive">
+        <table class="table table-sm align-middle small mb-2">
+            <thead>
+                <tr>
+                    <th>Chegada</th><th>Partida</th><th>Desvio</th><th>Dias em que cabe</th><th>Cais</th><th>Mudanças de cais</th><th></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var s in r.Sugestoes)
+                {
+                    <tr class="@(s.DeslocamentoMinutos == 0 ? "table-light" : "")">
+                        <td class="fw-semibold">@s.Chegada</td>
+                        <td class="fw-semibold">@s.Partida</td>
+                        <td>@Desvio(s.DeslocamentoMinutos)</td>
+                        <td>
+                            @if (s.CabeTodos)
+                            {
+                                <span class="badge text-bg-success">todos (@s.DiasTotal)</span>
+                            }
+                            else
+                            {
+                                <span class="badge text-bg-warning">@s.DiasQueCabem de @s.DiasTotal</span>
+                                <div class="text-muted">Sem lugar: @Dias(s.DiasSemLugar)</div>
+                            }
+                        </td>
+                        <td>@string.Join(", ", s.Cais)</td>
+                        <td>@(s.ReorganizaCais ? $"{s.MudancasCais}" : "nenhuma")</td>
+                        <td class="text-end">
+                            <button type="button" class="btn btn-sm btn-outline-primary" data-encaixe-usar
+                                    data-chegada="@s.ChegadaMinutos" data-partida="@s.PartidaMinutos">Usar este horário</button>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@if (r.Bloqueios.Count > 0)
+{
+    <div class="small">
+        <div class="fw-semibold mb-1">Porque não cabe à hora pedida</div>
+        <ul class="mb-0">
+            @foreach (var b in r.Bloqueios)
+            {
+                <li>
+                    @b.Motivo
+                    @if (b.Exemplo is not null) { <span class="text-muted">Ex.: @b.Exemplo.</span> }
+                    <span class="text-muted">— @b.Dias dia(s): @Dias(b.Exemplos, 5)@(b.Dias > b.Exemplos.Count ? "…" : "")</span>
+                </li>
+            }
+        </ul>
+    </div>
+}

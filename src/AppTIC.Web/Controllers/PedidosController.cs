@@ -1,6 +1,7 @@
 using AppTIC.Web.Data;
 using AppTIC.Web.Infrastructure;
 using AppTIC.Web.Models.Domain;
+using AppTIC.Web.Models.Terminal;
 using AppTIC.Web.Models.ViewModels;
 using AppTIC.Web.Services;
 using Microsoft.AspNetCore.Authorization;
@@ -14,12 +15,60 @@ namespace AppTIC.Web.Controllers;
 /// Os utilizadores do operador pedem, o Admin responde e, ao aceitar, pode aplicar o pedido automaticamente.
 /// O filtro global limita os pedidos aos do operador (ou grupo) do utilizador.
 /// </summary>
-public class PedidosController(ApplicationDbContext db, ICurrentUser currentUser, IActivityLog log, NumeracaoService numeracao) : Controller
+public class PedidosController(ApplicationDbContext db, ICurrentUser currentUser, IActivityLog log, NumeracaoService numeracao,
+    PlanoOperacaoService planos, EncaixeService encaixe) : Controller
 {
+    /// <summary>
+    /// Verificação de encaixe de um pedido pendente (Admin): cabe no planeamento otimizado, no esquema de zonamento escolhido
+    /// (livre por omissão)? Devolve o painel de resultado (HTML parcial).
+    /// </summary>
+    [HttpPost, ValidateAntiForgeryToken, Authorize(Roles = Roles.Admin)]
+    public async Task<IActionResult> EncaixePedido(int id, ModoEncaixe modo = ModoEncaixe.Livre, ZonaCais? zona = null, int? permanencia = null,
+        int janela = 120, CriterioEncaixe criterio = CriterioEncaixe.MaisProximo, CancellationToken ct = default)
+    {
+        var p = await db.PedidosAlteracao.AsNoTracking().Include(x => x.Dias).FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (p is null) return NotFound();
+        return PartialView("_EncaixeResultado", await encaixe.AvaliarPedidoAsync(p, modo, zona, permanencia, janela, criterio, ct));
+    }
+
+    /// <summary>Resumo do encaixe de um pedido pendente, para a análise dos pendentes na lista (Admin).</summary>
+    [HttpPost, ValidateAntiForgeryToken, Authorize(Roles = Roles.Admin)]
+    public async Task<IActionResult> EncaixeResumo(int id, ModoEncaixe modo = ModoEncaixe.Livre, int? permanencia = null,
+        int janela = 120, CancellationToken ct = default)
+    {
+        var p = await db.PedidosAlteracao.AsNoTracking().Include(x => x.Dias).FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (p is null) return NotFound();
+        var v = await encaixe.AvaliarPedidoAsync(p, modo, null, permanencia, janela, CriterioEncaixe.MaisProximo, ct);
+        var r = v.Resultado;
+        var melhor = r.Veredicto == VeredictoEncaixe.CabeComoPedido ? null : r.Sugestoes.FirstOrDefault();
+        return Json(new
+        {
+            veredicto = r.Veredicto.ToString(),
+            mensagem = r.Mensagem,
+            dias = r.DiasAvaliados,
+            sugestao = melhor is null ? null : $"{melhor.Chegada} / {melhor.Partida} ({(melhor.DeslocamentoMinutos > 0 ? "+" : "−")}{Math.Abs(melhor.DeslocamentoMinutos)} min, {melhor.DiasQueCabem} de {melhor.DiasTotal} dias)"
+        });
+    }
+
     public async Task<IActionResult> Index(int? circulacaoId = null)
     {
         var query = db.PedidosAlteracao.AsQueryable();
         if (circulacaoId is not null) query = query.Where(p => p.CirculacaoId == circulacaoId);
+        if (currentUser.IsAdmin)
+        {
+            // Pedidos pendentes com horas (nova circulação e alteração), para a análise de encaixe.
+            ViewBag.Pendentes = (await query
+                    .Where(p => p.Estado == EstadoPedido.Pendente && p.Tipo != TipoPedido.Remocao)
+                    .OrderBy(p => p.CriadoEm)
+                    .Select(p => new
+                    {
+                        p.Id, p.Tipo, ViagemId = p.Circulacao != null ? p.Circulacao.ViagemId : p.ViagemId,
+                        Operador = p.Operador!.Abreviatura ?? p.Operador.Designacao, p.NovaChegada, p.NovaPartida
+                    }).ToListAsync())
+                .Select(p => new PedidoPendenteRow(p.Id, p.Tipo.DisplayName(), p.ViagemId ?? "–", p.Operador,
+                    p.NovaChegada?.ToString("HH:mm") ?? "–", p.NovaPartida?.ToString("HH:mm") ?? "–"))
+                .ToList();
+        }
         var data = await query.OrderBy(p => p.Estado != EstadoPedido.Pendente).ThenByDescending(p => p.CriadoEm)
             .Select(p => new
             {
@@ -154,7 +203,10 @@ public class PedidosController(ApplicationDbContext db, ICurrentUser currentUser
     /// remoção → deixa de se realizar a partir da data (nova versão da declaração).
     /// </summary>
     [HttpPost, ValidateAntiForgeryToken, Authorize(Roles = Roles.Admin)]
-    public async Task<IActionResult> Responder(int id, EstadoPedido estado, string? resposta, bool aplicar = false, string? viagemId = null)
+    /// <param name="horaChegada">Horário sugerido pela verificação de encaixe, que substitui a chegada pedida ao aplicar.</param>
+    /// <param name="horaPartida">Idem, para a partida.</param>
+    public async Task<IActionResult> Responder(int id, EstadoPedido estado, string? resposta, bool aplicar = false, string? viagemId = null,
+        TimeOnly? horaChegada = null, TimeOnly? horaPartida = null)
     {
         var p = await db.PedidosAlteracao.Include(x => x.Operador).ThenInclude(o => o!.Grupo).Include(x => x.Dias).FirstOrDefaultAsync(x => x.Id == id);
         if (p is null) return NotFound();
@@ -167,6 +219,16 @@ public class PedidosController(ApplicationDbContext db, ICurrentUser currentUser
 
         await using var tx = await db.Database.BeginTransactionAsync();
         string? aplicado = null;
+        string? ajuste = null;
+        if (estado == EstadoPedido.Aceite && aplicar && p.Tipo != TipoPedido.Remocao &&
+            (horaChegada is not null || horaPartida is not null) && (horaChegada != p.NovaChegada || horaPartida != p.NovaPartida))
+        {
+            // Aceite com o horário sugerido pela verificação de encaixe (só as horas que o pedido tinha).
+            static string H(TimeOnly? t) => t?.ToString("HH:mm") ?? "–";
+            var (chegada, partida) = (p.NovaChegada is null ? null : horaChegada, p.NovaPartida is null ? null : horaPartida);
+            ajuste = $"Aceite com o horário {H(chegada)} / {H(partida)} (pedido: {H(p.NovaChegada)} / {H(p.NovaPartida)}).";
+            (p.NovaChegada, p.NovaPartida) = (chegada, partida);
+        }
         if (estado == EstadoPedido.Aceite && aplicar)
         {
             try
@@ -187,7 +249,8 @@ public class PedidosController(ApplicationDbContext db, ICurrentUser currentUser
         }
 
         p.Estado = estado;
-        p.Resposta = string.IsNullOrWhiteSpace(resposta) ? null : resposta.Trim();
+        p.Resposta = string.Join(Environment.NewLine, new[] { resposta?.Trim(), ajuste }.Where(s => !string.IsNullOrEmpty(s))) is { Length: > 0 } texto
+            ? texto : null;
         p.RespondidoPor = currentUser.UserName;
         p.RespondidoEm = DateTime.UtcNow;
         await db.SaveChangesAsync();
@@ -254,6 +317,8 @@ public class PedidosController(ApplicationDbContext db, ICurrentUser currentUser
             Comentarios = $"Criada pelo pedido #{p.Id}."
         };
         c.IdTic = await numeracao.ProximoIdTicAsync(operador);
+        // Fica no plano de operação em vigor do operador (ou do grupo) no ano do início do pedido, se existir.
+        c.PlanoOperacaoId = await planos.PlanoParaCirculacaoManualAsync(operador.Id, inicio);
         // Calendário completo do pedido; pedidos antigos (sem calendário): período e dias da semana.
         var semana = p.DiasSemanaLista();
         var diasCirculacao = p.Dias.Count > 0 ? p.Dias.Select(x => x.Data).Order().ToList()

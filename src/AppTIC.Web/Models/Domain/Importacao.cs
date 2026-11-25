@@ -28,6 +28,14 @@ public class Importacao : OwnedEntity
     [Required, StringLength(200), Display(Name = "Nome")]
     public string Nome { get; set; } = string.Empty;
 
+    /// <summary>Plano de operação a que a importação GTFS foi aplicada (um operador; fixo depois da primeira aplicação).
+    /// No Excel fica vazio: cada operador/grupo da folha vai para o seu plano.</summary>
+    public int? PlanoOperacaoId { get; set; }
+    public PlanoOperacao? PlanoOperacao { get; set; }
+
+    /// <summary>Ano dos planos de operação a que foi aplicada (fixo depois da primeira aplicação).</summary>
+    public int? AnoPlano { get; set; }
+
     /// <summary>Feed de origem (importações GTFS).</summary>
     public int? GtfsFeedId { get; set; }
     public GtfsFeed? GtfsFeed { get; set; }

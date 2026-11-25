@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+require('./terminal-fixture.cjs');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const planta = require('../src/AppTIC.Web/wwwroot/js/simulacao-planta.js');
@@ -138,7 +139,7 @@ test('plano do dia usa a categoria e o despacho acrescenta um carro fora do plan
     await get('sim-dispatch-form').listeners.submit({ preventDefault() {} });
     const extra = pedidosPlaneamento.at(-1).Autocarros.find(p => p.AutocarroId === 'extra-BUS-1');
     assert.deepEqual([extra.Categoria, extra.ChegadaMinutos, extra.PartidaMinutos], ['Comum', 10, 30]);
-    assert.match(get('sim-events').children[0].textContent, /BUS-1.*cais 17/);
+    assert.match(get('sim-events').children[0].textContent, /BUS-1.*cais P9/);
 
     get('sim-time').listeners.input({ target: { value: '900' } });
     assert.equal(get('sim-bay-count').textContent, '9 / 17');
@@ -146,7 +147,7 @@ test('plano do dia usa a categoria e o despacho acrescenta um carro fora do plan
     assert.equal(get('sim-dispatch-departure').value, '00:35:00');
 
     get('sim-dispatch-dock').listeners.click();
-    assert.match(get('sim-events').children[0].textContent, /atracado no cais 17/);
+    assert.match(get('sim-events').children[0].textContent, /atracado no cais P9/);
 
     await get('sim-dispatch-leave').listeners.click();
     assert.equal(get('sim-bay-count').textContent, '8 / 17');

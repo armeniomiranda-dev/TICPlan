@@ -184,15 +184,26 @@ public static class FlixbusPosicoes
             var horas = new[] { c?.Estimada, p?.Estimada }.Where(h => h is not null).Select(h => h!.Value).ToList();
             if (!horas.Any(h => h >= agora - apos && h <= agora + antes)) continue;
 
-            var sentido = c is not null && c.Estimada > agora ? SentidoTic.ACaminho
-                : p is not null && p.Estimada > agora ? SentidoTic.NoTic
-                : SentidoTic.Partiu;
+            var sentido = Sentido(c, p, agora);
             var ref_ = c ?? p!;
             res.Add((new ViagemSeguida(id, ref_.Linha, ref_.Viagem, ref_.Percurso, sentido, c, p),
                 horas.Min(h => (h - agora).Duration())));
         }
         return res.OrderBy(x => x.Dist).Take(max).Select(x => x.V).ToList();
     }
+
+    /// <summary>Antes da partida de uma viagem que começa no TIC, quanto tempo se considera o autocarro no cais (embarque).</summary>
+    public static readonly TimeSpan JanelaEmbarque = TimeSpan.FromMinutes(30);
+
+    /// <summary>
+    /// Sentido em relação ao TIC pela hora estimada. Uma viagem que começa no TIC (só partida) só conta como "no TIC"
+    /// na janela de embarque; antes disso ainda não está lá (ex.: partida às 04:00 do dia seguinte).
+    /// </summary>
+    public static SentidoTic Sentido(PassagemFlixbus? chegada, PassagemFlixbus? partida, DateTimeOffset agora) =>
+        chegada is not null && chegada.Estimada > agora ? SentidoTic.ACaminho
+        : partida is not null && partida.Estimada > agora
+            ? (chegada is not null || partida.Estimada - agora <= JanelaEmbarque ? SentidoTic.NoTic : SentidoTic.ACaminho)
+        : SentidoTic.Partiu;
 
     public static PosicaoVeiculo? Mapear(ViagemSeguida v, FlixTracking? t, TimeZoneInfo fuso)
     {

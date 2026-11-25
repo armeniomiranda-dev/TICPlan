@@ -1,11 +1,21 @@
 'use strict';
 
 const SimulacaoPlaneador = (() => {
-    const zonas = { Lisboa: [1, 2, 3, 4], Internacional: [5, 6, 7, 8], Norte: [9, 10], Comum: [11, 12, 13, 14, 15, 16, 17] };
-    const caisComuns = [11, 12, 13, 14, 15, 16, 17];
-    const TOTAL_CAIS = 17;
-    /** Cais do mais próximo ao mais distante da saída (igual à planta e ao servidor). */
-    const ORDEM_SAIDA = [9, 10, 8, 11, 7, 12, 13, 6, 14, 5, 15, 16, 4, 17, 3, 2, 1];
+    const T = globalThis.TERMINAL;
+    if (!T) throw new Error('Falta a configuração do terminal (TERMINAL).');
+    /** Cais operacionais (configurados no backoffice): 1–8 são C1–C8 (embarque) e 9–38 são P1–P30 (estacionamento). */
+    const CAIS = T.Lugares.filter(l => l.Operacional).map(l => l.Numero);
+    const TOTAL_CAIS = CAIS.length;
+    const embarque = T.Lugares.filter(l => l.Operacional && !l.MarchaAtras).map(l => l.Numero);
+    const estacionamento = T.Lugares.filter(l => l.Operacional && l.MarchaAtras).map(l => l.Numero);
+    /** Zonas por região: Lisboa C1–C4, Internacional C5–C8, Norte os dois primeiros lugares P e Comum os restantes. */
+    const caisComuns = estacionamento.slice(2);
+    const zonas = {
+        Lisboa: embarque.filter(n => n <= 4), Internacional: embarque.filter(n => n > 4),
+        Norte: estacionamento.slice(0, 2), Comum: caisComuns
+    };
+    /** Cais do mais próximo ao mais distante da saída (distância cais → saída da matriz de tempos; igual ao servidor). */
+    const ORDEM_SAIDA = [...T.OrdemSaida];
 
     /**
      * Esquemas de zonamento por omissão. Cada esquema tem as categorias (tipologias) e a categoria de cada cais.
@@ -18,7 +28,9 @@ const SimulacaoPlaneador = (() => {
         const cais = {};
         for (const [zona, lista] of Object.entries(zonas)) for (const id of lista) cais[id] = zona;
         const porPermanencia = {};
-        ordemSaida.forEach((id, i) => { porPermanencia[id] = i < 6 ? 'Rapida' : i < 11 ? 'Intermedia' : 'Espera'; });
+        // Cerca de um terço dos cais para cada categoria (6 + 5 + 6 com 17 cais), a partir da saída.
+        const rapidos = Math.round(ordemSaida.length * 6 / 17), intermedios = Math.round(ordemSaida.length * 11 / 17);
+        ordemSaida.forEach((id, i) => { porPermanencia[id] = i < rapidos ? 'Rapida' : i < intermedios ? 'Intermedia' : 'Espera'; });
         return {
             Livre: esquemaLivre(),
             Regiao: {
@@ -102,7 +114,7 @@ const SimulacaoPlaneador = (() => {
     /** Zonamento livre (modo da simulação e referência da comparação): uma só categoria com todos os cais e sem posição preferida. */
     function esquemaLivre() {
         const cais = {};
-        for (let n = 1; n <= TOTAL_CAIS; n++) cais[n] = 'Livre';
+        for (const n of CAIS) cais[n] = 'Livre';
         return {
             criterio: 'Livre',
             ultimoRecurso: false,
@@ -114,7 +126,7 @@ const SimulacaoPlaneador = (() => {
     const categoriaDe = (esquema, id) => esquema.categorias.find(c => c.id === id) ?? null;
 
     function caisDaCategoria(esquema, id) {
-        return Array.from({ length: TOTAL_CAIS }, (_, i) => i + 1).filter(n => esquema.cais[n] === id);
+        return CAIS.filter(n => esquema.cais[n] === id);
     }
 
     /** Cais que uma categoria pode usar, por nível: os seus, os de reserva e, em último recurso, os restantes. */
@@ -124,7 +136,7 @@ const SimulacaoPlaneador = (() => {
         const posicao = n => ordemSaida.indexOf(n);
         const ordenar = lista => categoria.preferencia === 'Saida' ? lista.sort((a, b) => posicao(a) - posicao(b))
             : categoria.preferencia === 'Fundo' ? lista.sort((a, b) => posicao(b) - posicao(a)) : lista;
-        const todos = Array.from({ length: TOTAL_CAIS }, (_, i) => i + 1);
+        const todos = [...CAIS];
         const deReserva = n => categoriaDe(esquema, esquema.cais[n])?.reserva === true;
         return {
             primarios: ordenar(todos.filter(n => esquema.cais[n] === id)),
@@ -183,7 +195,7 @@ const SimulacaoPlaneador = (() => {
     }
 
     return {
-        zonas, caisComuns, TOTAL_CAIS, ORDEM_SAIDA,
+        zonas, caisComuns, CAIS, TOTAL_CAIS, ORDEM_SAIDA,
         esquemasPorOmissao, esquemaLivre, categoriaDe, caisDaCategoria, opcoes, categoriaPorPermanencia, pedido, alocar,
         INTENSIDADES, gerarAtrasos, pedidoAtrasos
     };

@@ -7,10 +7,11 @@ namespace AppTIC.Web.Tests;
 /// <summary>Planeamento com categorias configuráveis: zonamento por tempo de permanência no OR-Tools.</summary>
 public class PlaneamentoCategoriasTests
 {
-    // Ordem de saída por omissão: 9, 10, 8, 11, 7, 12 | 13, 6, 14, 5, 15 | 16, 4, 17, 3, 2, 1.
-    private static readonly CategoriaCaisDto Rapida = new("Rapida", [9, 10, 8, 11, 7, 12], Preferencia: PreferenciaCais.Saida);
-    private static readonly CategoriaCaisDto Intermedia = new("Intermedia", [13, 6, 14, 5, 15], Reserva: true);
-    private static readonly CategoriaCaisDto Espera = new("Espera", [16, 4, 17, 3, 2, 1], Preferencia: PreferenciaCais.Fundo);
+    // Ordem de saída por omissão (matriz de tempos, 1–8 = C1–C8 e 9–17 = P1–P9):
+    // 8, 7, 6, 5, 17, 4 | 16, 15, 14, 13, 3 | 12, 11, 10, 2, 9, 1.
+    private static readonly CategoriaCaisDto Rapida = new("Rapida", [8, 7, 6, 5, 17, 4], Preferencia: PreferenciaCais.Saida);
+    private static readonly CategoriaCaisDto Intermedia = new("Intermedia", [16, 15, 14, 13, 3], Reserva: true);
+    private static readonly CategoriaCaisDto Espera = new("Espera", [12, 11, 10, 2, 9, 1], Preferencia: PreferenciaCais.Fundo);
 
     private static PlaneamentoPedido Pedido(IReadOnlyList<AutocarroPlanoDto> autocarros, bool ultimoRecurso = false) =>
         new([Rapida, Intermedia, Espera], autocarros, ultimoRecurso);
@@ -29,8 +30,8 @@ public class PlaneamentoCategoriasTests
         Assert.True(plano.Otimo);
         Assert.Empty(plano.SemCais);
         int[] Cais(char prefixo) => plano.Alocacoes.Where(a => a.AutocarroId[0] == prefixo).Select(a => a.Cais).Order().ToArray();
-        Assert.Equal([9, 10], Cais('R'));
-        Assert.Equal([1, 2], Cais('E'));
+        Assert.Equal([7, 8], Cais('R'));
+        Assert.Equal([1, 9], Cais('E'));
     }
 
     [Fact]
@@ -66,13 +67,13 @@ public class PlaneamentoCategoriasTests
     public void CaisFixoMantemSeComCategoriasConfiguraveis()
     {
         var plano = new CaisService().PlanearDia(Pedido([
-            new("A", "Rapida", 600, 610, 12),
+            new("A", "Rapida", 600, 610, 4),
             new("B", "Rapida", 600, 610)
         ]));
 
         Assert.NotNull(plano);
-        Assert.Equal(12, plano.Alocacoes.Single(a => a.AutocarroId == "A").Cais);
-        Assert.Equal(9, plano.Alocacoes.Single(a => a.AutocarroId == "B").Cais);
+        Assert.Equal(4, plano.Alocacoes.Single(a => a.AutocarroId == "A").Cais);
+        Assert.Equal(8, plano.Alocacoes.Single(a => a.AutocarroId == "B").Cais);
     }
 
     [Fact]

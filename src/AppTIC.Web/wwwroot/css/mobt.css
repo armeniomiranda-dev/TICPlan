@@ -27,7 +27,8 @@ h1, h2, h3, h4, h5, h6, .h1, .h2, .h3, .h4, .h5, .h6, .navbar-brand, .card-heade
 }
 
 /* Barra de navegação preta com destaque verde. */
-.navbar-mobt { background: var(--mobt-preto); }
+/* z-index acima dos cabeçalhos fixos das tabelas (.sticky-top = 1020) e dos mapas: os menus abrem por cima deles. */
+.navbar-mobt { background: var(--mobt-preto); z-index: 1030; }
 .navbar-mobt .navbar-brand { display: flex; align-items: center; gap: .6rem; }
 .navbar-mobt .navbar-brand img { height: 30px; width: auto; }
 .navbar-mobt .marca-app { color: var(--mobt-verde); font-weight: 600; letter-spacing: .02em; padding-left: .6rem; border-left: 1px solid rgba(255, 255, 255, .3); }

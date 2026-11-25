@@ -1,0 +1,109 @@
+@model EncaixePainel
+@* Verificação de encaixe de um pedido pendente (Admin): cabe no planeamento otimizado? Que horários servem? *@
+<div class="card mb-3 encaixe-painel" id="encaixePainel" style="max-width: 1200px"
+     data-url="@Url.Action("EncaixePedido", "Pedidos", new { id = Model.PedidoId })">
+    <div class="card-header d-flex flex-wrap align-items-center gap-2">
+        <span class="fw-semibold"><i class="bi bi-calendar2-check"></i> Cabe no planeamento?</span>
+        <span class="small text-muted">Compara com o planeamento otimizado de cada dia pedido, no modo de simulação escolhido (cais, entrada e saída).</span>
+    </div>
+    <div class="card-body">
+        <div class="row g-2 align-items-end small">
+            <div class="col-auto">
+                <label class="form-label mb-0" for="encaixeModo">Simulação</label>
+                <select class="form-select form-select-sm" id="encaixeModo">
+                    @foreach (var modo in Enum.GetValues<ModoEncaixe>())
+                    {
+                        <option value="@modo" selected="@(modo == ModoEncaixe.Livre)">@modo.DisplayName()</option>
+                    }
+                </select>
+            </div>
+            <div class="col-auto d-none" id="encaixeZonaGrupo">
+                <label class="form-label mb-0" for="encaixeZona">Zona de cais</label>
+                <select class="form-select form-select-sm" id="encaixeZona">
+                    <option value="">@(Model.Zona is { } z ? $"Da circulação ({z.DisplayName()})" : "Comum")</option>
+                    @foreach (var zona in Enum.GetValues<ZonaCais>())
+                    {
+                        <option value="@zona">@zona.DisplayName()</option>
+                    }
+                </select>
+            </div>
+            <div class="col-auto">
+                <label class="form-label mb-0" for="encaixePermanencia">Permanência (min)</label>
+                <input type="number" min="1" max="600" value="10" class="form-control form-control-sm" id="encaixePermanencia" style="width: 7rem"
+                       title="Usada quando o pedido só tem chegada ou só partida" />
+            </div>
+            <div class="col-auto">
+                <label class="form-label mb-0" for="encaixeJanela">Procurar até ± (min)</label>
+                <select class="form-select form-select-sm" id="encaixeJanela">
+                    <option value="30">30</option>
+                    <option value="60">60</option>
+                    <option value="120" selected>120</option>
+                    <option value="240">240</option>
+                </select>
+            </div>
+            <div class="col-auto">
+                <label class="form-label mb-0" for="encaixeCriterio">Sugerir</label>
+                <select class="form-select form-select-sm" id="encaixeCriterio">
+                    <option value="@CriterioEncaixe.MaisProximo">o mais próximo da hora pedida</option>
+                    <option value="@CriterioEncaixe.MaisCedo">o mais cedo possível</option>
+                </select>
+            </div>
+            <div class="col-auto">
+                <button type="button" class="btn btn-sm btn-primary" id="encaixeVerificar"><i class="bi bi-search"></i> Verificar encaixe</button>
+            </div>
+        </div>
+        <div id="encaixeResultado" class="mt-3"></div>
+    </div>
+</div>
+<script>
+    (() => {
+        const painel = document.getElementById("encaixePainel");
+        const resultado = document.getElementById("encaixeResultado");
+        const botao = document.getElementById("encaixeVerificar");
+        const modo = document.getElementById("encaixeModo");
+        const token = () => document.querySelector('input[name="__RequestVerificationToken"]')?.value ?? "";
+        const hhmm = m => m == null ? "" : String(Math.floor(((m % 1440) + 1440) % 1440 / 60)).padStart(2, "0") + ":" + String(((m % 1440) + 1440) % 1440 % 60).padStart(2, "0");
+
+        async function verificar() {
+            const dados = new FormData();
+            dados.set("__RequestVerificationToken", token());
+            for (const [campo, id] of [["modo", "encaixeModo"], ["permanencia", "encaixePermanencia"], ["janela", "encaixeJanela"], ["criterio", "encaixeCriterio"]]) {
+                const v = document.getElementById(id).value;
+                if (v !== "") dados.set(campo, v);
+            }
+            const zona = document.getElementById("encaixeZona").value;
+            if (modo.value === "Regiao" && zona !== "") dados.set("zona", zona);
+            botao.disabled = true;
+            resultado.innerHTML = '<div class="small text-muted"><span class="spinner-border spinner-border-sm"></span> A planear os dias pedidos…</div>';
+            try {
+                const r = await fetch(painel.dataset.url, { method: "POST", body: dados });
+                resultado.innerHTML = r.ok ? await r.text() : `<div class="alert alert-danger small mb-0">Não foi possível verificar (${r.status}).</div>`;
+            } catch {
+                resultado.innerHTML = '<div class="alert alert-danger small mb-0">Não foi possível verificar o encaixe.</div>';
+            } finally {
+                botao.disabled = false;
+            }
+        }
+
+        // A zona de cais só conta na simulação por região; mudar de modo volta a verificar se já houve resultado.
+        modo.addEventListener("change", () => {
+            document.getElementById("encaixeZonaGrupo").classList.toggle("d-none", modo.value !== "Regiao");
+            if (resultado.innerHTML.trim() !== "") verificar();
+        });
+
+        // "Usar este horário": o horário a aplicar ao aceitar o pedido.
+        resultado.addEventListener("click", e => {
+            const b = e.target.closest("[data-encaixe-usar]");
+            if (!b) return;
+            const chegada = b.dataset.chegada === "" ? null : +b.dataset.chegada;
+            const partida = b.dataset.partida === "" ? null : +b.dataset.partida;
+            document.getElementById("horaChegada").value = hhmm(chegada);
+            document.getElementById("horaPartida").value = hhmm(partida);
+            const nota = document.getElementById("horarioSugerido");
+            nota.classList.remove("d-none");
+            nota.querySelector("span").textContent = `${hhmm(chegada) || "–"} / ${hhmm(partida) || "–"}`;
+            nota.scrollIntoView({ behavior: "smooth", block: "center" });
+        });
+        botao.addEventListener("click", verificar);
+    })();
+</script>

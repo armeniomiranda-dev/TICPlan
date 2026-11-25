@@ -7,9 +7,10 @@ namespace AppTIC.Web.Controllers;
 
 /// <summary>Simulação do terminal: só para o Admin (os operadores não a veem).</summary>
 [Authorize(Roles = Roles.Admin)]
-public class SimulacaoController(SimulacaoService simulacao) : Controller
+public class SimulacaoController(SimulacaoService simulacao, ITerminalConfigProvider terminal) : Controller
 {
-    public IActionResult Index() => View();
+    /// <summary>A planta, os cais operacionais e a matriz de tempos vão na página (configurados em Cais do terminal).</summary>
+    public IActionResult Index() => View(terminal.Atual);
 
     [HttpGet]
     public async Task<IActionResult> Dados(string? data, CancellationToken ct)

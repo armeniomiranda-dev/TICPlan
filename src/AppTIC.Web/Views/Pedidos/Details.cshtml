@@ -75,6 +75,11 @@
     </div>
 </div>
 
+@if (isAdmin && Model.Estado == EstadoPedido.Pendente && Model.Tipo != TipoPedido.Remocao)
+{
+    <partial name="_EncaixePainel" model="@(new EncaixePainel(Model.Id, c?.Categoria))" />
+}
+
 @if (isAdmin && Model.Estado == EstadoPedido.Pendente)
 {
     <form asp-action="Responder" asp-route-id="@Model.Id" method="post" class="card card-form" style="max-width: 900px">
@@ -100,6 +105,13 @@
                     </div>
                 </div>
             }
+            <input type="hidden" name="horaChegada" id="horaChegada" />
+            <input type="hidden" name="horaPartida" id="horaPartida" />
+            <div class="alert alert-info small py-2 d-none" id="horarioSugerido">
+                Ao aceitar e aplicar, fica com o horário sugerido <strong><span></span></strong> em vez do pedido.
+                <button type="button" class="btn btn-link btn-sm p-0 ms-2 align-baseline"
+                        onclick="horaChegada.value = ''; horaPartida.value = ''; horarioSugerido.classList.add('d-none')">Manter o pedido</button>
+            </div>
             <label class="form-label" for="resposta">Resposta</label>
             <textarea class="form-control" id="resposta" name="resposta" rows="3">@Model.Resposta</textarea>
         </div>

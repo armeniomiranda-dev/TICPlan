@@ -15,19 +15,23 @@ namespace AppTIC.Web.Controllers;
 /// </summary>
 [Authorize(Roles = Roles.Admin)]
 public class ImportacoesController(ApplicationDbContext db, ImportacaoService importacoes, ExcelImportService excel,
-    GtfsImportService gtfsImport, ICurrentUser currentUser, IActivityLog log) : Controller
+    GtfsImportService gtfsImport, PlanoOperacaoService planos, ICurrentUser currentUser, IActivityLog log) : Controller
 {
     public async Task<IActionResult> Index()
     {
         var data = await db.Importacoes.OrderByDescending(i => i.Id)
             .Select(i => new
             {
-                i, Feed = i.GtfsFeed != null ? i.GtfsFeed.Nome : null, Dono = i.Owner!.Email, Circulacoes = i.Circulacoes.Count
+                i, Feed = i.GtfsFeed != null ? i.GtfsFeed.Nome : null, Dono = i.Owner!.Email, Circulacoes = i.Circulacoes.Count,
+                Plano = i.PlanoOperacao
             }).ToListAsync();
         return View(data.Select(x => new ImportacaoRow(x.i.Id, x.i.Origem.DisplayName(), x.i.Nome,
             x.i.Origem == ImportacaoOrigem.Excel ? x.i.NomeFicheiro : x.Feed ?? "(feed eliminado)", x.i.Estado.ToString(),
             x.i.DataInicio.ToDateTime(), x.i.DataFim.ToDateTime(), x.Circulacoes, x.i.Aplicacoes,
-            x.i.AplicadaEm?.ToLocalTime(), x.i.CriadoEm.ToLocalTime(), x.Dono)).ToList());
+            x.i.AplicadaEm?.ToLocalTime(), x.i.CriadoEm.ToLocalTime(), x.Dono,
+            x.Plano is not null ? x.Plano.Codigo + (x.Plano.Estado == EstadoPlano.EmVigor ? "" : $" ({x.Plano.Estado.DisplayName()})")
+                : x.i.AnoPlano is { } a ? $"Planos de {a} (por operador)" : null,
+            x.Plano?.Id, x.i.AnoPlano)).ToList());
     }
 
     // ---- Excel: carregar (lote novo) ou atualizar o ficheiro de um lote ----
@@ -66,9 +70,10 @@ public class ImportacoesController(ApplicationDbContext db, ImportacaoService im
     /// Detalhe do lote. No Excel mostra o que a aplicação vai fazer e a comparação com o GTFS filtrado TIC de um feed
     /// (<paramref name="feedId"/>; por omissão, o feed mais recente de um operador que conste do ficheiro).
     /// </summary>
-    public async Task<IActionResult> Details(int id, int? feedId, CancellationToken ct)
+    public async Task<IActionResult> Details(int id, int? feedId, ModoPlano? modo, int? ano, int? planoId, CancellationToken ct)
     {
-        var importacao = await db.Importacoes.Include(i => i.GtfsFeed).Include(i => i.Owner).FirstOrDefaultAsync(i => i.Id == id, ct);
+        var importacao = await db.Importacoes.Include(i => i.GtfsFeed).Include(i => i.Owner).Include(i => i.PlanoOperacao)
+            .FirstOrDefaultAsync(i => i.Id == id, ct);
         if (importacao is null) return NotFound();
 
         var vm = new ImportacaoDetalhe
@@ -84,7 +89,11 @@ public class ImportacoesController(ApplicationDbContext db, ImportacaoService im
         try
         {
             var dados = await importacoes.LerExcelAsync(importacao, ct);
-            vm.Preview = await excel.PreverAsync(importacao, dados, ct);
+            // Planos de operação: um por operador/grupo da folha; por omissão os do ano do calendário da folha.
+            var titulares = await excel.TitularesAsync(importacao.OwnerId, dados, ct);
+            vm.Destino = await planos.EscolhaAsync(modo, ano, null, null, importacao.AnoPlano,
+                dados.Inicio?.Year ?? DateTime.Today.Year, titulares, true, ct);
+            vm.Preview = await excel.PreverAsync(importacao, dados, vm.Destino.Destino, ct);
             await CompararAsync(vm, dados, feedId, ct);
         }
         catch (InvalidDataException ex)
@@ -131,16 +140,16 @@ public class ImportacoesController(ApplicationDbContext db, ImportacaoService im
 
     /// <summary>Aplica (ou volta a aplicar) o ficheiro Excel guardado: cria/atualiza operadores, paragens, circulações e calendário.</summary>
     [HttpPost, ValidateAntiForgeryToken]
-    public async Task<IActionResult> Aplicar(int id, bool removerAusentes, CancellationToken ct)
+    public async Task<IActionResult> Aplicar(int id, bool removerAusentes, ModoPlano modo, int ano, int? planoId, CancellationToken ct)
     {
         var importacao = await db.Importacoes.FirstOrDefaultAsync(i => i.Id == id && i.Origem == ImportacaoOrigem.Excel, ct);
         if (importacao is null) return NotFound();
         try
         {
             var dados = await importacoes.LerExcelAsync(importacao, ct);
-            var r = await excel.AplicarAsync(importacao, dados, removerAusentes, ct);
+            var r = await excel.AplicarAsync(importacao, dados, removerAusentes, new DestinoPlano(modo, ano, planoId), ct);
             TempData[r.Ignoradas > 0 ? "Erro" : "Ok"] =
-                $"Importação #{id} aplicada: {r.OperadoresNovos} operadores novos; {r.ParagensNovas} paragens novas, {r.ParagensAtualizadas} atualizadas; "
+                $"Importação #{id} aplicada nos planos de operação de {importacao.AnoPlano} (um por operador/grupo): {r.OperadoresNovos} operadores novos; {r.ParagensNovas} paragens novas, {r.ParagensAtualizadas} atualizadas; "
                 + $"{r.CirculacoesNovas} circulações novas, {r.CirculacoesAtualizadas} atualizadas"
                 + (r.Removidas > 0 ? $", {r.Removidas} removidas" : "") + (r.Ignoradas > 0 ? $", {r.Ignoradas} ignoradas por conflito" : "")
                 + $"; {r.Dias:N0} dias de calendário.";

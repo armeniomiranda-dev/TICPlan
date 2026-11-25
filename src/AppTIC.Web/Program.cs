@@ -70,11 +70,15 @@ builder.Services.AddScoped<GtfsFeedService>();
 builder.Services.AddScoped<GtfsDbLoader>();
 builder.Services.AddScoped<GtfsImportService>();
 builder.Services.AddScoped<ImportacaoService>();
+builder.Services.AddScoped<PlanoOperacaoService>();
 builder.Services.AddScoped<ExcelImportService>();
 builder.Services.AddScoped<NumeracaoService>();
 builder.Services.AddScoped<ExportacaoPlaneamento>();
 builder.Services.AddScoped<OcupacaoTerminal>();
+builder.Services.AddScoped<RotacoesTerminal>();
 builder.Services.AddScoped<SimulacaoService>();
+builder.Services.AddScoped<EncaixeService>();
+builder.Services.AddSingleton<ITerminalConfigProvider, TerminalConfigProvider>();
 builder.Services.AddSingleton<ICaisService, CaisService>();
 builder.Services.AddSingleton<ITerminalStateStore, InMemoryTerminalStateStore>();
 
@@ -189,6 +193,9 @@ terminalApi.AddEndpointFilter(async (context, next) =>
 terminalApi.MapGet("/antiforgery", (HttpContext context, IAntiforgery antiforgery) =>
     Results.Ok(new { Token = antiforgery.GetAndStoreTokens(context).RequestToken }));
 
+// Planta do piso 0: lugares, cais operacionais e matriz de tempos em vigor (configurados em Cais do terminal).
+terminalApi.MapGet("/config", (ITerminalConfigProvider terminal) => Results.Ok(terminal.Atual.ParaDto()));
+
 terminalApi.MapGet("/estado", (ITerminalStateStore store) => Results.Ok(store.ObterAtivos()));
 
 terminalApi.MapPost("/alocar-preview", (IReadOnlyList<AutocarroDto> pedidos, ICaisService solver) =>
@@ -205,9 +212,9 @@ terminalApi.MapPost("/alocar-preview", (IReadOnlyList<AutocarroDto> pedidos, ICa
         : Results.Ok(resultado.OrderBy(a => a.Cais));
 });
 
-terminalApi.MapPost("/planear-dia", (PlaneamentoPedido pedido, ICaisService solver) =>
+terminalApi.MapPost("/planear-dia", (PlaneamentoPedido pedido, ICaisService solver, ITerminalConfigProvider terminal) =>
 {
-    if (CaisService.Validar(pedido) is { } erro)
+    if (CaisService.Validar(pedido, terminal.Atual) is { } erro)
         return Results.BadRequest(new { Mensagem = erro });
 
     var resultado = solver.PlanearDia(pedido);
@@ -217,12 +224,13 @@ terminalApi.MapPost("/planear-dia", (PlaneamentoPedido pedido, ICaisService solv
 });
 
 // Simulação com atrasos: as horas de entrada e saída também são decididas pelo OR-Tools.
-terminalApi.MapPost("/planear-atrasos", (PlaneamentoAtrasosPedido pedido) =>
+terminalApi.MapPost("/planear-atrasos", (PlaneamentoAtrasosPedido pedido, ITerminalConfigProvider terminal) =>
 {
-    if (PlaneadorAtrasos.Validar(pedido) is { } erro)
+    var config = terminal.Atual;
+    if (PlaneadorAtrasos.Validar(pedido, config) is { } erro)
         return Results.BadRequest(new { Mensagem = erro });
 
-    var resultado = PlaneadorAtrasos.Planear(pedido);
+    var resultado = PlaneadorAtrasos.Planear(pedido, configuracao: config);
     return resultado is null
         ? Results.Conflict(new { Mensagem = "Os autocarros já atracados são incompatíveis entre si; não é possível planear." })
         : Results.Ok(resultado);

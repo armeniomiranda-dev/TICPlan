@@ -9,7 +9,7 @@
     <a class="btn btn-sm btn-outline-primary" href="@Url.Action("Editar")/${Id}" title="Editar"><i class="bi bi-pencil"></i></a>
     ${if(Bloqueado)}
     <button type="button" class="btn btn-sm btn-outline-warning" title="Desbloquear"
-            onclick="appTic.postConfirm('@Url.Action("Desbloquear")/${Id}', 'Desbloquear este utilizador?')"><i class="bi bi-unlock"></i></button>
+            data-post-url="@Url.Action("Desbloquear")/${Id}" data-confirm="Desbloquear este utilizador?"><i class="bi bi-unlock"></i></button>
     ${/if}
 </script>
 <script id="ativoTemplate" type="text/x-template">

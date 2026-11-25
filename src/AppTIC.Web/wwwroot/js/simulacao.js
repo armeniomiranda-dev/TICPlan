@@ -6,11 +6,103 @@
     const ordemSaida = SimulacaoPlanta.ordemSaida;
     const numerosCais = SimulacaoPlanta.cais.map(c => c.id);
     const caisPorId = new Map(SimulacaoPlanta.cais.map(c => [c.id, c]));
-    const CHAVE_CONFIG = 'apptic.simulacao.zonamento.v1';
+    const codigo = SimulacaoPlanta.codigo;
+    // v2: os cais passaram a seguir a planta do piso 0 (C1–C8 e P1–P30); os zonamentos guardados antes não servem.
+    const CHAVE_CONFIG = 'apptic.simulacao.zonamento.v2';
     const nomesModo = { Livre: 'livre (qualquer cais)', Regiao: 'por região', Permanencia: 'por tempo de permanência', Atrasos: 'curta / média / longa com atrasos' };
     const paleta = ['#06b6d4', '#ec4899', '#84cc16', '#f97316', '#8b5cf6', '#14b8a6', '#f43f5e', '#0ea5e9'];
     const canvas = el('sim-canvas');
     const ctx = canvas.getContext('2d');
+    // Tamanho lógico da planta (coordenadas de SimulacaoPlanta); o buffer do canvas acompanha a densidade do ecrã para o texto ficar nítido.
+    const LARGURA_MAPA = canvas.width;
+    const ALTURA_MAPA = canvas.height;
+    function ajustarResolucao() {
+        const escala = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+        const largura = Math.round(LARGURA_MAPA * escala);
+        if (canvas.width !== largura) {
+            canvas.width = largura;
+            canvas.height = Math.round(ALTURA_MAPA * escala);
+        }
+        ctx.setTransform(canvas.width / LARGURA_MAPA, 0, 0, canvas.height / ALTURA_MAPA, 0, 0);
+    }
+    ajustarResolucao();
+
+    const FONTE_ROTULO = 'bold 13px system-ui, "Segoe UI", sans-serif';
+    const ALTURA_PASTILHA = 19;
+    const LARGURA_MAX_PASTILHA = 76;
+
+    /** Textos possíveis para a circulação, do mais completo ao mais curto (N1016-4-2335…-00 → N1016). */
+    function rotulosDe(v) {
+        const id = String(v.ViagemId);
+        const curto = id.split(/[-#:\s]/)[0] || id;
+        return curto === id ? [id] : [id, curto];
+    }
+
+    /** Corta com reticências o que não cabe na largura máxima (nunca comprime as letras). */
+    function caber(texto, larguraMax) {
+        ctx.font = FONTE_ROTULO;
+        if (ctx.measureText(texto).width <= larguraMax - 10) return texto;
+        let t = texto;
+        while (t.length > 1 && ctx.measureText(`${t}…`).width > larguraMax - 10) t = t.slice(0, -1);
+        return `${t}…`;
+    }
+
+    /**
+     * Coloca os rótulos das circulações sem se sobreporem: cada um tenta a posição de base com o texto completo,
+     * depois com o curto, e só então se afasta em filas (para cima nos cais da espinha, para baixo nos de embarque),
+     * ligado ao cais por uma linha-guia.
+     */
+    function colocarRotulos(pedidos) {
+        const ocupados = [];
+        const colide = r => r.x < 2 || r.y < 2 || r.x + r.w > LARGURA_MAPA - 2 || r.y + r.h > ALTURA_MAPA - 2
+            || ocupados.some(o => r.x < o.x + o.w + 3 && o.x < r.x + r.w + 3 && r.y < o.y + o.h + 2 && o.y < r.y + r.h + 2);
+        ctx.font = FONTE_ROTULO;
+        const colocados = [];
+        for (const p of pedidos) {
+            // Só textos que cabem inteiros; cortar com reticências fica para quando nem o curto cabe.
+            const inteiros = p.textos.filter(t => caber(t, LARGURA_MAX_PASTILHA) === t);
+            const textos = inteiros.length ? inteiros : [caber(p.textos.at(-1), LARGURA_MAX_PASTILHA)];
+            let escolhido = null;
+            for (let fila = 0; fila < 4 && !escolhido; fila++) {
+                for (const t of textos) {
+                    const w = ctx.measureText(t).width + 10;
+                    const cy = p.y + fila * p.passo;
+                    const r = { x: p.x - w / 2, y: cy - ALTURA_PASTILHA / 2, w, h: ALTURA_PASTILHA, texto: t, cy, fila };
+                    if (!colide(r)) { escolhido = r; break; }
+                }
+            }
+            if (!escolhido) continue; // sem espaço nenhum: o ID continua no painel de cais e ao clicar.
+            ocupados.push(escolhido);
+            colocados.push({ ...p, r: escolhido });
+        }
+        return colocados;
+    }
+
+    function desenharRotulos(colocados) {
+        for (const { r, x, y, ancora, cor: corBorda } of colocados) {
+            if (r.fila > 0) {
+                ctx.strokeStyle = corBorda;
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.moveTo(ancora.x, ancora.y);
+                ctx.lineTo(x, r.cy > y ? r.y : r.y + r.h);
+                ctx.stroke();
+            }
+            ctx.fillStyle = 'rgba(2,6,23,.92)';
+            ctx.strokeStyle = corBorda;
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            if (ctx.roundRect) ctx.roundRect(r.x, r.y, r.w, r.h, 4); else ctx.rect(r.x, r.y, r.w, r.h);
+            ctx.fill();
+            ctx.stroke();
+            ctx.font = FONTE_ROTULO;
+            ctx.fillStyle = '#f8fafc';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(r.texto, x, r.cy + 1);
+            ctx.textBaseline = 'alphabetic';
+        }
+    }
 
     let viagens = [];
     let alocacoes = new Map();
@@ -41,6 +133,19 @@
                 // Mantém os esquemas guardados válidos; os que faltam (ex.: o modo Livre, acrescentado depois) vêm da predefinição.
                 const esquemas = Object.fromEntries(Object.entries(omissao.esquemas)
                     .map(([m, e]) => [m, esquemaValido(guardado.esquemas?.[m]) ? guardado.esquemas[m] : e]));
+                // No zonamento livre todos os cais operacionais são da única categoria, mesmo os ativados depois.
+                for (const n of numerosCais) esquemas.Livre.cais[n] = esquemas.Livre.categorias[0].id;
+                // Os cais operacionais mudaram no backoffice desde que o zonamento foi guardado: os que entraram
+                // recebem a categoria da predefinição (se ainda existir), para não ficarem fora dos planos.
+                if (String(guardado.cais ?? '') !== String(numerosCais)) {
+                    for (const [m, e] of Object.entries(esquemas)) {
+                        for (const n of numerosCais) {
+                            const predefinida = omissao.esquemas[m].cais[n];
+                            if (!SimulacaoPlaneador.categoriaDe(e, e.cais[n]) && SimulacaoPlaneador.categoriaDe(e, predefinida))
+                                e.cais[n] = predefinida;
+                        }
+                    }
+                }
                 const atrasos = { ...atrasosOmissao, ...(guardado.atrasos && typeof guardado.atrasos === 'object' ? guardado.atrasos : {}) };
                 if (esquemaValido(esquemas[guardado.modo])) return { modo: guardado.modo, esquemas, atrasos };
             }
@@ -49,7 +154,7 @@
     }
 
     function guardarConfig() {
-        try { globalThis.localStorage?.setItem(CHAVE_CONFIG, JSON.stringify(config)); } catch { /* sem armazenamento local */ }
+        try { globalThis.localStorage?.setItem(CHAVE_CONFIG, JSON.stringify({ ...config, cais: numerosCais })); } catch { /* sem armazenamento local */ }
     }
 
     const esquema = () => config.esquemas[config.modo];
@@ -89,17 +194,16 @@
 
     const zonaDe = v => zonaNoModo(v, config.modo);
 
-    /** [1, 2, 3, 4, 9] → "1–4, 9". */
-    function formatarCais(lista) {
-        const partes = [];
-        const ordenada = [...lista].sort((a, b) => a - b);
-        for (let i = 0; i < ordenada.length; i++) {
-            let j = i;
-            while (ordenada[j + 1] === ordenada[j] + 1) j++;
-            partes.push(j > i ? `${ordenada[i]}–${ordenada[j]}` : String(ordenada[i]));
-            i = j;
-        }
-        return partes.join(', ') || '—';
+    /** [1, 2, 3, 4, 9] → "C1–C4, P1". */
+    const formatarCais = SimulacaoPlanta.formatarCais;
+
+    /** Tempos da matriz de um cais: "entrada → cais 19 s · cais → saída 63 s · entrada direta". */
+    function temposCais(id) {
+        const c = caisPorId.get(id);
+        if (!c) return '';
+        const s = valor => `${Math.round(valor)} s`;
+        return `entrada → cais ${s(c.tempoEntrada)} · cais → saída ${s(c.tempoSaida)} · ` +
+            (c.marchaAtras ? `marcha atrás (${s(c.manobra)} a ocupar o canal)` : 'entrada direta');
     }
 
     function filasAtuais() {
@@ -126,6 +230,23 @@
         const [h, m, s] = [Number(partes[1]), Number(partes[2]), Number(partes[3] ?? 0)];
         if (h > 23 || m > 59 || s > 59) return null;
         return h * 3600 + m * 60 + s;
+    }
+
+    /** Hora (segundos do dia) de um TimePicker Syncfusion do despacho; null se vazio ou inválido. */
+    function lerCampoHora(id) {
+        const valor = el(id)?.ej2_instances?.[0]?.value;
+        if (valor instanceof Date && !isNaN(valor)) return valor.getHours() * 3600 + valor.getMinutes() * 60 + valor.getSeconds();
+        return lerHora(el(id)?.value);
+    }
+
+    /** Coloca a hora (segundos, dá a volta às 24 h) num TimePicker Syncfusion do despacho. */
+    function definirCampoHora(id, segundos) {
+        const valor = ((Math.floor(segundos) % 86400) + 86400) % 86400;
+        const data = new Date();
+        data.setHours(Math.floor(valor / 3600), Math.floor(valor % 3600 / 60), valor % 60, 0);
+        const picker = el(id)?.ej2_instances?.[0];
+        if (picker) picker.value = data;
+        else el(id).value = hora(valor);
     }
 
     function texto(tag, valor, classe) {
@@ -362,7 +483,7 @@
         const hm = s => hora(s).slice(0, 5);
         el('sim-painel-relogio').textContent = hm(tempo);
         const simuladas = viagens.filter(v => v.simulado && alocacoes.has(v.Id));
-        const caisTexto = v => alocacoes.get(v.Id) ?? '—';
+        const caisTexto = v => (alocacoes.get(v.Id) != null ? codigo(alocacoes.get(v.Id)) : '—');
         const linha = (celulas, passou) => {
             const tr = document.createElement('tr');
             if (passou) tr.className = 'passou';
@@ -479,96 +600,142 @@
         ctx.save();
         ctx.translate(x, y);
         ctx.rotate(angulo);
+        const { comprimento: c, largura: l } = SimulacaoPlanta.desenho.autocarro;
         ctx.fillStyle = cor;
-        ctx.fillRect(-28, -10, 56, 20);
+        ctx.fillRect(-c / 2, -l / 2, c, l);
         ctx.fillStyle = '#e2e8f0';
-        ctx.fillRect(-21, -7, 37, 4);
-        ctx.fillRect(-21, 3, 37, 4);
+        ctx.fillRect(-c / 2 + 7, -l / 2 + 1.5, c - 20, 2.5);
+        ctx.fillRect(-c / 2 + 7, l / 2 - 4, c - 20, 2.5);
         ctx.fillStyle = '#0f172a';
-        ctx.fillRect(19, -6, 5, 12);
+        ctx.fillRect(c / 2 - 9, -l / 2 + 2, 4, l - 4);
         ctx.restore();
     }
 
+    function tracar(pontos, fechar = false) {
+        ctx.beginPath();
+        pontos.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+        if (fechar) ctx.closePath();
+    }
+
+    /** Planta do piso 0: canal reto até à saída, cais em dente de serra (C) em baixo e estacionamento em espinha (P) em cima. */
     function pintarMapa(ativos) {
-        const w = canvas.width;
-        const h = canvas.height;
+        ajustarResolucao();
+        const w = LARGURA_MAPA;
+        const h = ALTURA_MAPA;
+        const d = SimulacaoPlanta.desenho;
         ctx.clearRect(0, 0, w, h);
         ctx.fillStyle = '#0a0f1d';
         ctx.fillRect(0, 0, w, h);
 
         ctx.strokeStyle = 'rgba(255,255,255,.035)';
+        ctx.lineWidth = 1;
         for (let x = 0; x < w; x += 30) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
         for (let y = 0; y < h; y += 30) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
 
-        ctx.strokeStyle = '#475569';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(280, 180);
-        ctx.lineTo(1070, 20);
-        ctx.lineTo(1070, 255);
-        ctx.stroke();
-
+        // Pátio entre o canal e a espinha, e gare de passageiros por baixo dos cais de embarque.
+        tracar(d.patio, true);
+        ctx.fillStyle = '#111a2c';
+        ctx.fill();
         ctx.fillStyle = '#0f172a';
-        ctx.fillRect(285, 313, 785, 125);
+        ctx.fillRect(d.gare.x, d.gare.y, d.gare.largura, d.gare.altura);
         ctx.strokeStyle = '#334155';
-        ctx.strokeRect(285, 313, 785, 125);
+        ctx.strokeRect(d.gare.x, d.gare.y, d.gare.largura, d.gare.altura);
 
+        // Rotunda, ligação à entrada e canal de circulação (linha reta até à saída).
+        ctx.beginPath();
+        ctx.arc(d.rotunda.x, d.rotunda.y, d.rotunda.raio, 0, Math.PI * 2);
         ctx.fillStyle = '#1e293b';
-        ctx.fillRect(245, 204, 825, 40);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(d.rotunda.x, d.rotunda.y, d.rotunda.raio * 0.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#0f172a';
+        ctx.fill();
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'butt';
+        ctx.strokeStyle = '#1e293b';
+        ctx.lineWidth = d.via.largura;
+        tracar([{ x: d.portao[0].x, y: d.rotunda.y - d.rotunda.raio * 0.2 }, ...d.portao, { x: d.via.x2, y: d.via.y }]);
+        ctx.stroke();
         ctx.setLineDash([10, 10]);
         ctx.strokeStyle = '#38bdf8';
-        ctx.beginPath();
-        ctx.moveTo(260, 224);
-        ctx.lineTo(1060, 224);
+        ctx.lineWidth = 1.5;
+        tracar([...d.portao, { x: d.via.x2, y: d.via.y }]);
         ctx.stroke();
         ctx.setLineDash([]);
 
-        ctx.beginPath();
-        ctx.arc(145, 348, 62, 0, Math.PI * 2);
-        ctx.fillStyle = '#1e293b';
-        ctx.fill();
-        ctx.beginPath();
-        ctx.arc(145, 348, 33, 0, Math.PI * 2);
-        ctx.fillStyle = '#0f172a';
-        ctx.fill();
-
+        // Muro a norte e limite nascente da cobertura (saída).
         ctx.strokeStyle = '#475569';
-        ctx.beginPath();
-        ctx.moveTo(195, 309);
-        ctx.lineTo(245, 224);
+        ctx.lineWidth = 2;
+        tracar(d.muro);
         ctx.stroke();
+        ctx.strokeStyle = '#d97706';
+        ctx.lineWidth = 3;
+        tracar([{ x: d.saida.x, y: d.saida.y1 }, { x: d.saida.x, y: d.saida.y2 }]);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(d.portao[0].x, d.portao[0].y, 5, 0, Math.PI * 2);
+        ctx.fillStyle = '#22c55e';
+        ctx.fill();
 
-        ctx.fillStyle = '#94a3b8';
         ctx.font = 'bold 12px sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText('ROTUNDA', 145, 352);
-        ctx.fillText('ENTRADA ↑', 185, 477);
-        ctx.fillText('ENTRADA →', 290, 196);
-        ctx.fillText('SAÍDA →', 1030, 196);
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillText('ROTUNDA', d.rotunda.x, d.rotunda.y + d.rotunda.raio + 16);
+        ctx.fillStyle = '#22c55e';
+        ctx.textAlign = 'left';
+        ctx.fillText('ENTRADA', d.portao[0].x + 16, d.portao[0].y + 14);
+        // Por baixo do canal, à esquerda da linha de saída (à direita já não há espaço no desenho).
+        ctx.fillStyle = '#d97706';
+        ctx.textAlign = 'right';
+        ctx.fillText('SAÍDA →', d.saida.x - 6, d.via.y + 30);
+        ctx.textAlign = 'center';
         ctx.fillStyle = '#64748b';
-        ctx.fillText('GARE DE PASSAGEIROS', 670, 380);
+        ctx.fillText('GARE DE PASSAGEIROS', d.gare.x + d.gare.largura / 2, d.gare.y + d.gare.altura / 2 + 4);
 
         const posicoes = filasAtuais();
-        for (const cais of SimulacaoPlanta.cais) {
-            const corCais = cor(esquema().cais[cais.id]);
-            const v = ativos.find(a => alocacoes.get(a.Id) === cais.id);
+        const ocupante = new Map(ativos.map(a => [alocacoes.get(a.Id), a]));
+        const pedidosRotulo = [];
+        for (const lugar of SimulacaoPlanta.lugares) {
+            const corCais = lugar.ativo ? cor(esquema().cais[lugar.id]) : '#334155';
+            const v = lugar.ativo ? ocupante.get(lugar.id) : null;
             ctx.save();
-            ctx.translate(cais.x, cais.y);
-            ctx.rotate(cais.angulo);
-            ctx.fillStyle = v ? '#263c55' : '#172437';
+            ctx.translate(lugar.x, lugar.y);
+            ctx.rotate(lugar.angulo);
+            ctx.fillStyle = !lugar.ativo ? '#0d1422' : v ? '#263c55' : '#172437';
             ctx.strokeStyle = corCais;
-            ctx.lineWidth = 2;
-            ctx.fillRect(-cais.comprimento / 2, -cais.largura / 2, cais.comprimento, cais.largura);
-            ctx.strokeRect(-cais.comprimento / 2, -cais.largura / 2, cais.comprimento, cais.largura);
+            ctx.lineWidth = lugar.id === caisSelecionado ? 3 : lugar.ativo ? 1.5 : 1;
+            // Lugares não operacionais (backoffice "Cais do terminal"): a tracejado e fora da simulação.
+            ctx.setLineDash(lugar.ativo ? [] : [4, 3]);
+            ctx.fillRect(-lugar.comprimento / 2, -lugar.largura / 2, lugar.comprimento, lugar.largura);
+            ctx.strokeRect(-lugar.comprimento / 2, -lugar.largura / 2, lugar.comprimento, lugar.largura);
             ctx.restore();
+            ctx.setLineDash([]);
 
             ctx.textAlign = 'center';
-            ctx.fillStyle = corCais;
-            ctx.font = 'bold 12px sans-serif';
-            ctx.fillText(`C${cais.id}`, cais.x, cais.id <= 8 ? cais.y - 23 : cais.y + 38);
-            ctx.fillStyle = '#e2e8f0';
-            ctx.font = '11px sans-serif';
-            ctx.fillText(v ? v.ViagemId : 'Livre', cais.x, cais.id <= 8 ? cais.y + 38 : cais.y + 50, 80);
+            ctx.fillStyle = lugar.ativo ? corCais : '#475569';
+            if (lugar.tipo === 'Embarque') {
+                ctx.font = 'bold 12px sans-serif';
+                ctx.fillText(lugar.nome, lugar.x, lugar.y + 25, 80);
+                // Por baixo do cais só o autocarro que lá está (livre fica em branco) ou o aviso de não operacional.
+                if (!lugar.ativo) {
+                    ctx.fillStyle = '#475569';
+                    ctx.font = '11px sans-serif';
+                    ctx.fillText('Não operacional', lugar.x, lugar.y + 38, 80);
+                } else if (v) {
+                    // O ID completo vê-se ao clicar no cais e no painel de cais.
+                    pedidosRotulo.push({ textos: rotulosDe(v), x: lugar.x, y: lugar.y + 42, passo: ALTURA_PASTILHA + 3,
+                        ancora: { x: lugar.x, y: lugar.y + 30 }, cor: corCais });
+                }
+            } else {
+                // Nome junto à traseira do lugar (lado do muro) e, por cima dele, a circulação que lá está.
+                const recuo = lugar.comprimento / 2 + 9;
+                const tx = lugar.x - Math.cos(lugar.angulo) * recuo;
+                const ty = lugar.y - Math.sin(lugar.angulo) * recuo;
+                ctx.font = 'bold 9px sans-serif';
+                ctx.fillText(lugar.nome, tx, ty + 3, 40);
+                if (v) pedidosRotulo.push({ textos: rotulosDe(v), x: tx, y: ty - 16, passo: -(ALTURA_PASTILHA + 3),
+                    ancora: { x: tx, y: ty - 5 }, cor: corCais });
+            }
         }
 
         // Autocarros por cima da planta: na via seguem em fila indiana, sem se sobreporem.
@@ -576,6 +743,9 @@
             const posicao = SimulacaoPlanta.posicao(posicoes.get(v.Id), tempo);
             if (posicao) desenharAutocarro(posicao.x, posicao.y, posicao.angulo, v.ForaDoPlano ? '#f43f5e' : cor(zonaDe(v)));
         }
+
+        // Rótulos por último, para nunca ficarem tapados pelos autocarros.
+        desenharRotulos(colocarRotulos(pedidosRotulo));
     }
 
     /** Indicadores do plano do dia; só recalcula quando o plano muda. */
@@ -805,9 +975,11 @@
         if (caisSelecionado !== null) {
             const v = ocupados.find(a => alocacoes.get(a.Id) === caisSelecionado);
             const tipologia = ` (${rotulo(esquema().cais[caisSelecionado])})`;
-            el('sim-inspector').textContent = v
-                ? `Cais ${caisSelecionado}${tipologia}: ${v.ViagemId} · ${v.Operador} · ${rotulo(zonaDe(v))} · ${hora(v.InicioSegundos)} – ${hora(v.FimSegundos)}${v.caisAtracado ? ' · atracado' : ''}`
-                : `Cais ${caisSelecionado}${tipologia}: livre na simulação.`;
+            const lugarSel = caisPorId.get(caisSelecionado);
+            const tempos = (lugarSel?.alias ? ` Lugar ${lugarSel.codigo} na planta.` : '') + ` Matriz de tempos: ${temposCais(caisSelecionado)}.`;
+            el('sim-inspector').textContent = (v
+                ? `Cais ${codigo(caisSelecionado)}${tipologia}: ${v.ViagemId} · ${v.Operador} · ${rotulo(zonaDe(v))} · ${hora(v.InicioSegundos)} – ${hora(v.FimSegundos)}${v.caisAtracado ? ' · atracado' : ''}.`
+                : `Cais ${codigo(caisSelecionado)}${tipologia}: livre na simulação.`) + tempos;
         }
     }
 
@@ -826,7 +998,7 @@
             linha.className = 'sim-bay-row';
             const estado = v ? (v.caisAtracado ? 'Atracado' : 'Ocupado') : 'Livre';
             const detalhe = v ? `${v.ViagemId} · ${rotulo(zonaDe(v))}${v.ForaDoPlano ? ' · fora do plano' : ''}` : 'Disponível';
-            linha.append(texto('span', `Cais ${c.id} · ${estado}`), texto('span', detalhe));
+            linha.append(texto('span', `${c.nome}${c.alias ? ` (${c.codigo})` : ''} · ${estado}`), texto('span', detalhe));
             painel.append(linha);
         }
         el('sim-bay-count').textContent = `${ocupados.length} / ${SimulacaoPlanta.cais.length}`;
@@ -935,8 +1107,8 @@
         evento.preventDefault();
         const id = el('sim-dispatch-id').value.trim();
         const zona = el('sim-dispatch-zone').value;
-        const chegada = lerHora(el('sim-dispatch-arrival').value);
-        let partida = lerHora(el('sim-dispatch-departure').value);
+        const chegada = lerCampoHora('sim-dispatch-arrival');
+        let partida = lerCampoHora('sim-dispatch-departure');
         if (chegada != null && partida != null && partida <= chegada) partida += 86400; // parte no dia seguinte
 
         const automatica = zona === '*' && esquema().criterio === 'Permanencia';
@@ -965,7 +1137,7 @@
         const cais = alocacoes.get(extra.Id);
         if (cais != null) {
             caisSelecionado = cais;
-            adicionarEvento(`[Otimização] ${id} atribuído ao cais ${cais}.`);
+            adicionarEvento(`[Otimização] ${id} atribuído ao cais ${codigo(cais)}.`);
             atualizar();
         } else {
             adicionarEvento(`[Otimização] Sem cais para ${id}: o terminal está cheio nessa janela.`, true);
@@ -980,7 +1152,7 @@
             return;
         }
         v.caisAtracado = cais;
-        adicionarEvento(`[Operação] ${v.ViagemId} atracado no cais ${cais} (fica fixo ao replanear).`);
+        adicionarEvento(`[Operação] ${v.ViagemId} atracado no cais ${codigo(cais)} (fica fixo ao replanear).`);
         assinaturaPainel = '';
         atualizar();
     }
@@ -1020,7 +1192,7 @@
             marca.style?.setProperty('--cor', c.cor);
             nome.append(marca, texto('span', c.nome));
 
-            let criterio = livre ? 'Todas as circulações · primeiro cais que o algoritmo encontrar livre, sem zonas'
+            let criterio = livre ? 'Todas as circulações · qualquer cais livre, sem zonas (a desempatar, o de menor tempo de circulação)'
                 : 'Categoria da circulação ou escolha manual';
             if (porPermanencia) {
                 criterio = c.ateMinutos != null ? `Paragens até ${c.ateMinutos} min`
@@ -1128,7 +1300,7 @@
                 if (select.value) e.cais[n] = select.value; else delete e.cais[n];
                 aplicarConfig();
             });
-            grelha.append(campo(`Cais ${n}`, select));
+            grelha.append(campo(codigo(n), select));
         }
 
         el('sim-config-ultimo').checked = !!e.ultimoRecurso;
@@ -1201,6 +1373,7 @@
         viagens.forEach(v => { delete v.manual[config.modo]; });
         aplicarConfig();
     });
+    el('sim-total-cais').textContent = `${numerosCais.length} cais operacionais (${formatarCais(numerosCais)}) de ${SimulacaoPlanta.lugares.length} lugares`;
     renderConfig();
     renderControlosAtrasos();
     renderLegenda();
@@ -1216,10 +1389,16 @@
 
     canvas.addEventListener('click', evento => {
         const rect = canvas.getBoundingClientRect();
-        const x = (evento.clientX - rect.left) * canvas.width / rect.width;
-        const y = (evento.clientY - rect.top) * canvas.height / rect.height;
-        const cais = SimulacaoPlanta.encontrarCais(x, y);
+        const x = (evento.clientX - rect.left) * LARGURA_MAPA / rect.width;
+        const y = (evento.clientY - rect.top) * ALTURA_MAPA / rect.height;
+        const cais = SimulacaoPlanta.encontrarLugar(x, y);
         if (!cais) return;
+        if (!cais.ativo) {
+            caisSelecionado = null;
+            el('sim-inspector').textContent = `${cais.nome}: lugar não operacional, fora da simulação. Pode ativá-lo em Simulação › Cais do terminal.`;
+            atualizar();
+            return;
+        }
         caisSelecionado = cais.id;
         const v = viagens.find(a => alocacoes.get(a.Id) === cais.id && a.InicioSegundos <= tempo && tempo < a.FimSegundos);
         if (v) el('sim-dispatch-id').value = v.ViagemId;
@@ -1240,8 +1419,8 @@
     el('sim-time').addEventListener('input', e => {
         tempo = Number(e.target.value);
         atualizar();
-        el('sim-dispatch-arrival').value = hora(Math.min(tempo, 86399));
-        el('sim-dispatch-departure').value = hora(Math.min(tempo, 86399) + 20 * 60).slice(0, 8);
+        definirCampoHora('sim-dispatch-arrival', Math.min(tempo, 86399));
+        definirCampoHora('sim-dispatch-departure', Math.min(tempo, 86399) + 20 * 60);
     });
 
     el('sim-bulk-apply').addEventListener('click', () => {

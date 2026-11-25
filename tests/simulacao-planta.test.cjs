@@ -2,23 +2,52 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+require('./terminal-fixture.cjs');
 const planta = require('../src/AppTIC.Web/wwwroot/js/simulacao-planta.js');
 const planeador = require('../src/AppTIC.Web/wwwroot/js/simulacao-planeador.js');
 
-test('os cais 1 a 8 ficam em baixo e os cais 9 a 17 seguem a diagonal superior', () => {
-    assert.deepEqual(planta.cais.map(c => c.id), Array.from({ length: 17 }, (_, i) => i + 1));
-    const inferiores = planta.cais.filter(c => c.id <= 8);
-    const superiores = planta.cais.filter(c => c.id >= 9);
-    assert.ok(inferiores.every(c => c.y > Math.max(...superiores.map(s => s.y))));
-    assert.ok(inferiores.every((c, i) => i === 0 || c.x > inferiores[i - 1].x));
-    assert.ok(superiores.every((c, i) => i === 0 || (c.x < superiores[i - 1].x && c.y > superiores[i - 1].y)));
+test('a planta tem C1–C8 por baixo do canal e P1–P30 por cima, de poente para nascente', () => {
+    assert.deepEqual(planta.lugares.map(c => c.codigo), [
+        ...Array.from({ length: 8 }, (_, i) => 'C' + (i + 1)), ...Array.from({ length: 30 }, (_, i) => 'P' + (i + 1))]);
+    const embarque = planta.lugares.filter(c => c.tipo === 'Embarque');
+    const estacionamento = planta.lugares.filter(c => c.marchaAtras);
+    assert.ok(embarque.every(c => c.y > planta.ESTRADA_Y && c.manobra === 0));
+    assert.ok(estacionamento.every(c => c.y < planta.ESTRADA_Y && c.manobra === 34));
+    assert.ok(embarque.every((c, i) => i === 0 || c.x > embarque[i - 1].x));
+    // A espinha (P2–P30) sobe de poente para nascente e afasta-se do canal, que segue em linha reta até à saída.
+    const espinha = planta.lugares.filter(c => c.tipo === 'EstacionamentoEspinha');
+    assert.ok(espinha.every((c, i) => i === 0 || (c.x > espinha[i - 1].x && c.y < espinha[i - 1].y)));
+    for (const c of planta.lugares) {
+        assert.ok(c.sai.slice(1).every(p => p.y === planta.ESTRADA_Y), c.codigo);
+        assert.equal(c.sai.at(-1).x, planta.SAIDA_X);
+    }
 });
 
-test('apenas os cais do planeador estão ativos na planta', () => {
-    assert.deepEqual(
-        planta.cais.filter(c => c.ativo).map(c => c.id),
-        [...new Set([...Object.values(planeador.zonas).flat(), ...planeador.caisComuns])]
-    );
+test('só os cais operacionais entram na simulação, com os tempos da matriz', () => {
+    assert.deepEqual(planta.cais.map(c => c.id), Array.from({ length: 17 }, (_, i) => i + 1));
+    assert.deepEqual(planta.cais.map(c => c.id), planta.lugares.filter(c => c.ativo).map(c => c.id));
+    assert.deepEqual(planta.cais.map(c => c.id), planeador.CAIS);
+    assert.deepEqual(planta.cais.map(c => c.id).sort((a, b) => a - b),
+        [...new Set([...Object.values(planeador.zonas).flat(), ...planeador.caisComuns])].sort((a, b) => a - b));
+    const c1 = planta.cais[0], p1 = planta.cais[8];
+    assert.deepEqual([c1.codigo, c1.tempoEntrada, c1.tempoSaida, c1.marchaAtras], ['C1', 19.3, 63.45, false]);
+    assert.deepEqual([p1.codigo, p1.tempoEntrada, p1.tempoSaida, p1.marchaAtras], ['P1', 64.6, 58.72, true]);
+    assert.equal(planta.formatarCais([1, 2, 3, 4, 9, 11, 12]), 'C1–C4, P1, P3–P4');
+    assert.deepEqual([planta.codigo(1), planta.lugares[0].nome, planta.lugares[0].alias], ['C1', 'C1', null]);
+    assert.equal(planta.encontrarCais(planta.lugares[37].x, planta.lugares[37].y), null); // P30 não está operacional
+    assert.equal(planta.encontrarLugar(planta.lugares[37].x, planta.lugares[37].y).codigo, 'P30');
+});
+
+test('o autocarro fica parado no cais à hora da matriz e a marcha atrás ocupa o canal', () => {
+    const cais = id => planta.cais.find(c => c.id === id);
+    const filas = planta.filas([{ id: 'c', cais: cais(1), inicio: 1000, fim: 4000 }, { id: 'p', cais: cais(10), inicio: 2000, fim: 5000 }]);
+    const [c, p] = [filas.get('c'), filas.get('p')];
+    assert.deepEqual([c.chegada, c.estacionado, c.arranque, c.partida, c.manobraEntrada], [1000, 1019.3, 4000 - 63.45, 4000, 0]);
+    assert.deepEqual([p.estacionado, p.arranque, p.manobraEntrada, p.manobraSaida], [2072.52, 5000 - 50.9, 34, 0]);
+    // P2: durante o recuo está entre o canal e o lugar; depois fica no lugar, com o rumo de parado.
+    const recuo = planta.posicao(p, 2072.52 - 10);
+    assert.ok(recuo.y < planta.ESTRADA_Y && recuo.y > cais(10).y);
+    assert.deepEqual(planta.posicao(p, 2100), { x: cais(10).x, y: cais(10).y, angulo: cais(10).angulo });
 });
 
 test('a seleção encontra todos os cais e ignora pontos fora deles', () => {
@@ -61,7 +90,7 @@ test('autocarros que partem juntos saem em fila indiana, sem se sobreporem', () 
 
 test('autocarros que chegam juntos entram em fila e estacionam no seu cais', () => {
     const cais = id => planta.cais.find(c => c.id === id);
-    const passagens = [2, 3, 10].map(id => ({ id: 'b' + id, cais: cais(id), inicio: 600, fim: 3600 }));
+    const passagens = [2, 3, 5].map(id => ({ id: 'b' + id, cais: cais(id), inicio: 600, fim: 3600 }));
     const filas = planta.filas(passagens);
     assert.equal(Math.min(...[...filas.values()].map(f => f.chegada)), 600);
 

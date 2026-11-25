@@ -1,0 +1,96 @@
+@model PlanoResumo
+@{
+    var p = Model.Plano;
+    var lotes = (List<ImportacaoResumoPlano>)ViewBag.Importacoes;
+    var outros = (List<PlanoOperacao>)ViewBag.Substituidos;
+    ViewData["Title"] = $"Plano {p.Codigo}";
+}
+<div class="page-header">
+    <h1>Plano <span class="text-primary">@p.Codigo</span> <span class="badge plano-@p.Estado fs-6 align-middle">@p.Estado.DisplayName()</span></h1>
+    <div class="d-flex flex-wrap gap-2">
+        @if (p.Estado == EstadoPlano.EmVigor)
+        {
+            <a class="btn btn-outline-secondary" asp-controller="Circulacoes" asp-action="Index" asp-route-planoId="@p.Id"><i class="bi bi-bus-front"></i> Circulações (@Model.Circulacoes)</a>
+        }
+        @if (p.Estado == EstadoPlano.Lixo)
+        {
+            <form method="post" asp-action="Restaurar" asp-route-id="@p.Id" class="d-inline">
+                <button type="submit" class="btn btn-outline-success"><i class="bi bi-arrow-counterclockwise"></i> Restaurar</button>
+            </form>
+            <button type="button" class="btn btn-danger"
+                    onclick="appTic.postConfirm('@Url.Action("EliminarDefinitivamente", new { id = p.Id })', 'Apagar DEFINITIVAMENTE o plano @p.Codigo, com @Model.Circulacoes circulação(ões) e @Model.Importacoes importação(ões)? Esta operação não pode ser desfeita.')">
+                <i class="bi bi-x-octagon"></i> Apagar definitivamente
+            </button>
+        }
+        else
+        {
+            <button type="button" class="btn btn-outline-danger"
+                    onclick="appTic.postConfirm('@Url.Action("Apagar", new { id = p.Id })', 'Apagar o plano @p.Codigo? Vai para o caixote de lixo: as @Model.Circulacoes circulação(ões) deixam de estar visíveis, mas pode restaurá-lo.')">
+                <i class="bi bi-trash"></i> Apagar
+            </button>
+        }
+        <a class="btn btn-outline-secondary" asp-action="@(p.Estado == EstadoPlano.Lixo ? "Lixo" : "Index")">Voltar</a>
+    </div>
+</div>
+
+<div class="card mb-3">
+    <div class="card-body row g-2 small">
+        <div class="col-md-2"><span class="text-muted">Ano</span><br /><a asp-action="Index" asp-route-ano="@p.Ano">@p.Ano</a></div>
+        <div class="col-md-4"><span class="text-muted">Operador / grupo</span><br />
+            @if (p.Operador is { } op)
+            {
+                <a asp-controller="Operadores" asp-action="Edit" asp-route-id="@op.Id">@(op.Abreviatura ?? op.Designacao)</a>
+                @if (op.EGrupo) { <span class="badge text-bg-secondary">grupo</span> }
+            }
+            else { <span>#@p.OperadorId</span> }
+        </div>
+        <div class="col-md-3"><span class="text-muted">Calendário</span><br />01/01/@p.Ano – 31/12/@p.Ano</div>
+        <div class="col-md-3"><span class="text-muted">Criado</span><br />@p.CriadoEm.ToLocalTime().ToString("dd/MM/yyyy HH:mm") @p.CriadoPor</div>
+        <div class="col-md-4"><span class="text-muted">Origem</span><br />@p.Descricao</div>
+        <div class="col-md-2"><span class="text-muted">Circulações</span><br /><strong>@Model.Circulacoes.ToString("N0")</strong></div>
+        <div class="col-md-3"><span class="text-muted">Operadores</span><br />@Model.Operadores</div>
+        <div class="col-md-3"><span class="text-muted">Substitui</span><br />
+            @if (p.Anterior is not null) { <a asp-action="Details" asp-route-id="@p.Anterior.Id">@p.Anterior.Codigo</a> } else { <span>–</span> }
+        </div>
+        @if (p.SubstituidoEm is { } s)
+        {
+            <div class="col-md-4"><span class="text-muted">Substituído em</span><br />@s.ToLocalTime().ToString("dd/MM/yyyy HH:mm")</div>
+        }
+        @if (p.ApagadoEm is { } a)
+        {
+            <div class="col-md-4"><span class="text-muted">Apagado (no lixo)</span><br />@a.ToLocalTime().ToString("dd/MM/yyyy HH:mm") @p.ApagadoPor</div>
+        }
+    </div>
+</div>
+
+<h2 class="h5"><i class="bi bi-box-arrow-in-down"></i> Importações deste plano</h2>
+<div class="card mb-3">
+    <table class="table table-sm table-hover mb-0 small align-middle">
+        <thead><tr><th>Nº</th><th>Origem</th><th>Nome</th><th>Ficheiro / feed</th><th>Dias</th><th>Aplicada em</th><th class="text-end">Circulações</th></tr></thead>
+        <tbody>
+            @foreach (var l in lotes)
+            {
+                <tr>
+                    <td><a asp-controller="Importacoes" asp-action="Details" asp-route-id="@l.Id">#@l.Id</a></td>
+                    <td><span class="badge imp-@(l.Origem == ImportacaoOrigem.Excel ? "Excel" : "GTFS")">@l.Origem.DisplayName()</span></td>
+                    <td>@l.Nome</td><td>@l.Fonte</td>
+                    <td>@(l.DataInicio is { } di ? $"{di:dd/MM/yyyy} – {l.DataFim:dd/MM/yyyy}" : "–")</td>
+                    <td>@l.AplicadaEm?.ToLocalTime().ToString("dd/MM/yyyy HH:mm")</td>
+                    <td class="text-end">@l.Circulacoes</td>
+                </tr>
+            }
+            @if (lotes.Count == 0) { <tr><td colspan="7" class="text-muted text-center py-3">Sem importações.</td></tr> }
+        </tbody>
+    </table>
+</div>
+
+@if (outros.Count > 0)
+{
+    <h2 class="h5"><i class="bi bi-clock-history"></i> Outros planos de @p.Ano deste operador/grupo</h2>
+    <ul class="small">
+        @foreach (var o in outros)
+        {
+            <li><a asp-action="Details" asp-route-id="@o.Id">@o.Codigo</a> <span class="badge plano-@o.Estado">@o.Estado.DisplayName()</span></li>
+        }
+    </ul>
+}
