@@ -1,0 +1,235 @@
+@model AppTIC.Web.Services.VistaD1
+@using System.Globalization
+@inject AppTIC.Web.Services.ICurrentUser Utilizador
+@{
+    ViewData["Title"] = "Matrículas do dia seguinte";
+    var dia = Model.Dia.ToString("yyyy-MM-dd");
+    int? operador = ViewBag.Operador;
+    var resultado = ViewBag.Resultado as AppTIC.Web.Services.ResultadoD1;
+    var pt = CultureInfo.GetCultureInfo("pt-PT");
+    var com = Model.Linhas.Count(l => l.Matriculas.Count > 0);
+    string H(int? m) => m is { } v ? $"{v / 60 % 24:00}:{v % 60:00}" : "—";
+    var amanha = DateOnly.FromDateTime(DateTime.Today).AddDays(1);
+}
+@section Head {
+    <link rel="stylesheet" href="~/css/operacao.css" asp-append-version="true" />
+}
+
+<div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+    <div>
+        <h1 class="h3 mb-1"><i class="bi bi-truck-front"></i> Matrículas do dia seguinte</h1>
+        <p class="text-body-secondary small mb-0">
+            Indique, até às <strong>@Model.Prazo.ToString("HH:mm") da véspera</strong>, a matrícula da viatura que vai fazer cada serviço no TIC
+            (num desdobramento, uma por viatura). À entrada, a barreira reconhece a matrícula e faz o check-in automático no cais planeado.
+            As matrículas não se partilham entre operadores (só dentro do mesmo grupo).
+        </p>
+    </div>
+    @if (Utilizador.IsAdmin)
+    {
+        <a class="btn btn-outline-secondary btn-sm" asp-controller="Operacao" asp-action="Plano" asp-route-data="@dia"><i class="bi bi-upc-scan"></i> Simulação deste dia</a>
+    }
+</div>
+
+<form method="get" class="op-toolbar mb-2 align-items-end">
+    <div>
+        <label class="form-label" for="data">Dia</label>
+        <input id="data" name="data" type="date" class="form-control form-control-sm" value="@dia" onchange="this.form.submit()" />
+    </div>
+    @if (Model.Operadores.Count > 1)
+    {
+        <div>
+            <label class="form-label" for="operador">Operador</label>
+            <select id="operador" name="operador" class="form-select form-select-sm" onchange="this.form.submit()">
+                <option value="">Todos</option>
+                @foreach (var (id, nome) in Model.Operadores)
+                {
+                    <option value="@id" selected="@(operador == id)">@nome</option>
+                }
+            </select>
+        </div>
+    }
+    <div class="small pb-1">
+        <span class="badge text-bg-@(com == Model.Linhas.Count && com > 0 ? "success" : com == 0 ? "secondary" : "warning")">@com / @Model.Linhas.Count serviços com matrícula</span>
+        @if (Model.Editavel)
+        {
+            <span class="text-body-secondary ms-1">Prazo: @Model.Prazo.ToString("dddd, dd/MM 'às' HH:mm", pt)@(Utilizador.IsAdmin ? " (o Admin pode alterar depois do prazo)" : "")</span>
+        }
+    </div>
+    @if (Model.Dia != amanha)
+    {
+        <a class="small pb-1" asp-route-data="@amanha.ToString("yyyy-MM-dd")" asp-route-operador="@operador">Ir para amanhã</a>
+    }
+</form>
+
+@if (!Model.Editavel)
+{
+    <div class="alert alert-warning py-2 small"><i class="bi bi-lock"></i> @Model.Bloqueio</div>
+}
+
+@if (resultado is not null)
+{
+    var cls = resultado.Ignoradas.Count > 0 || resultado.Avisos.Count > 0 ? "warning" : "success";
+    <div class="alert alert-@cls py-2 small" role="status">
+        <strong>@(resultado.Servicos == 0 && resultado.Ignoradas.Count == 0 ? "Nada mudou." : $"{resultado.Servicos} serviço(s) atualizados, {resultado.Matriculas} matrícula(s) nova(s).")</strong>
+        @if (resultado.Avisos.Count > 0)
+        {
+            <div class="mt-1">Avisos (gravado na mesma; o TIC verifica à entrada):</div>
+            <ul class="mb-0">@foreach (var a in resultado.Avisos.Take(30)) { <li>@a</li> }</ul>
+        }
+        @if (resultado.Ignoradas.Count > 0)
+        {
+            <div class="mt-1">Não gravado:</div>
+            <ul class="mb-0">@foreach (var a in resultado.Ignoradas.Take(30)) { <li>@a</li> }</ul>
+            @if (resultado.Ignoradas.Count > 30) { <div>… e mais @(resultado.Ignoradas.Count - 30).</div> }
+        }
+    </div>
+}
+
+<div class="row g-3">
+    <div class="col-xl-9">
+        <form method="post" asp-action="Guardar" id="d1-form">
+            <input type="hidden" name="data" value="@dia" />
+            <input type="hidden" name="operador" value="@operador" />
+            <div class="card">
+                <div class="card-header py-2 d-flex flex-wrap gap-2 align-items-center">
+                    <h2 class="h6 mb-0">Serviços de @Model.Dia.ToString("dddd, dd/MM/yyyy", pt)</h2>
+                    <input id="d1-filtro" type="search" class="form-control form-control-sm w-auto ms-auto" placeholder="Filtrar viagem, destino, matrícula…" aria-label="Filtrar serviços" />
+                    <div class="form-check form-check-inline mb-0">
+                        <input id="d1-sem" class="form-check-input" type="checkbox" />
+                        <label class="form-check-label small" for="d1-sem">Só sem matrícula</label>
+                    </div>
+                    @if (Model.Editavel)
+                    {
+                        <button type="submit" class="btn btn-sm btn-primary"><i class="bi bi-check-lg"></i> Guardar</button>
+                    }
+                </div>
+                @if (Model.Linhas.Count == 0)
+                {
+                    <p class="text-body-secondary m-3">Não há serviços seus no TIC neste dia.</p>
+                }
+                else
+                {
+                    <div class="table-responsive" style="max-height: 70vh;">
+                        <table class="table table-sm table-hover mb-0 align-middle" id="d1-tabela">
+                            <thead class="table-light sticky-top">
+                                <tr>
+                                    <th scope="col">Hora no TIC</th>
+                                    <th scope="col">Operador</th>
+                                    <th scope="col">Viagem</th>
+                                    <th scope="col">Origem → Destino</th>
+                                    <th scope="col" style="min-width: 15rem;">Matrícula(s)</th>
+                                    <th scope="col">Última alteração</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var l in Model.Linhas)
+                                {
+                                    var s = l.Servico;
+                                    var tipo = s.Tipo == "Termina" ? "chega" : s.Tipo == "Inicia" ? "parte" : "passa";
+                                    <tr data-sem="@(l.Matriculas.Count == 0 ? "1" : "0")">
+                                        <td class="text-nowrap">
+                                            <strong>@H(s.Chega ? s.Chegada : s.Partida)</strong>
+                                            <span class="small text-body-secondary">@tipo@(s.Chega && s.Parte ? $" · parte {H(s.Partida)}" : "")</span>
+                                        </td>
+                                        <td>@s.Operador</td>
+                                        <td>@s.ViagemId@if (!string.IsNullOrWhiteSpace(s.IdTic)) { <div class="small text-body-secondary">ID TIC @s.IdTic</div> }</td>
+                                        <td class="small">@(s.Origem ?? "—") → @(s.Destino ?? "—")</td>
+                                        <td>
+                                            @if (Model.Editavel)
+                                            {
+                                                <input name="m[@s.CirculacaoId]" value="@string.Join(", ", l.Matriculas)" list="d1-frota-@s.OperadorId"
+                                                       class="form-control form-control-sm font-monospace text-uppercase @(l.Avisos.Count > 0 ? "is-warning" : "")"
+                                                       placeholder="AA00BB (várias: separe com vírgula)" autocomplete="off" aria-label="Matrículas de @s.ViagemId" />
+                                            }
+                                            else
+                                            {
+                                                @foreach (var m in l.Matriculas) { <span class="chapa me-1">@m</span> }
+                                                @if (l.Matriculas.Count == 0) { <span class="text-body-secondary small">—</span> }
+                                            }
+                                            @foreach (var a in l.Avisos)
+                                            {
+                                                <div class="small text-warning-emphasis"><i class="bi bi-exclamation-triangle"></i> @a</div>
+                                            }
+                                        </td>
+                                        <td class="small text-body-secondary text-nowrap">
+                                            @if (l.AlteradoEm is { } quando)
+                                            {
+                                                @quando.ToLocalTime().ToString("dd/MM HH:mm")<div>@l.AlteradoPor</div>
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+                @if (Model.Editavel && Model.Linhas.Count > 0)
+                {
+                    <div class="card-footer py-2 d-flex justify-content-end">
+                        <button type="submit" class="btn btn-sm btn-primary"><i class="bi bi-check-lg"></i> Guardar</button>
+                    </div>
+                }
+            </div>
+        </form>
+        @foreach (var (opId, mats) in Model.Frota)
+        {
+            <datalist id="d1-frota-@opId">@foreach (var m in mats) { <option value="@m"></option> }</datalist>
+        }
+    </div>
+
+    <div class="col-xl-3">
+        @if (Model.Editavel)
+        {
+            <div class="card mb-3">
+                <div class="card-header py-2"><h2 class="h6 mb-0"><i class="bi bi-clipboard-plus"></i> Importar (Excel ou CSV)</h2></div>
+                <div class="card-body">
+                    <form method="post" asp-action="Importar">
+                        <input type="hidden" name="data" value="@dia" />
+                        <input type="hidden" name="operador" value="@operador" />
+                        <label class="form-label small" for="texto">Cole as linhas: <code>viagem ou ID TIC ⇥ matrícula</code>. Num desdobramento, repita a viagem ou junte as matrículas com vírgula.</label>
+                        <textarea id="texto" name="texto" class="form-control form-control-sm font-monospace" rows="7" placeholder="1000-54-1730122026-PGA#LBO-00	6978LRY&#10;8013	AA00BB, CC11DD"></textarea>
+                        <div class="form-check mt-2">
+                            <input class="form-check-input" type="checkbox" id="substituir" name="substituir" value="true" checked />
+                            <label class="form-check-label small" for="substituir">Substituir as matrículas dos serviços do ficheiro (senão acrescenta)</label>
+                        </div>
+                        <button type="submit" class="btn btn-sm btn-primary mt-2"><i class="bi bi-upload"></i> Importar</button>
+                    </form>
+                </div>
+            </div>
+            <div class="card">
+                <div class="card-header py-2"><h2 class="h6 mb-0"><i class="bi bi-calendar-week"></i> Repetir a semana anterior</h2></div>
+                <div class="card-body small">
+                    <p class="mb-2">Copia as matrículas de @Model.Dia.AddDays(-7).ToString("dddd, dd/MM", pt) para os serviços que ainda não têm matrícula.</p>
+                    <form method="post" asp-action="Copiar">
+                        <input type="hidden" name="data" value="@dia" />
+                        <input type="hidden" name="operador" value="@operador" />
+                        <button type="submit" class="btn btn-sm btn-outline-primary"><i class="bi bi-copy"></i> Copiar</button>
+                    </form>
+                </div>
+            </div>
+        }
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        (() => {
+            const filtro = document.getElementById('d1-filtro'), sem = document.getElementById('d1-sem');
+            const aplicar = () => {
+                const q = (filtro?.value || '').toUpperCase().replace(/[-\s]/g, '');
+                document.querySelectorAll('#d1-tabela tbody tr').forEach(tr => {
+                    const texto = (tr.innerText + ' ' + (tr.querySelector('input')?.value || '')).toUpperCase().replace(/[-\s]/g, '');
+                    tr.hidden = (q && !texto.includes(q)) || (sem?.checked && tr.dataset.sem !== '1');
+                });
+            };
+            filtro?.addEventListener('input', aplicar);
+            sem?.addEventListener('change', aplicar);
+            // Avisa antes de sair com alterações por gravar.
+            const form = document.getElementById('d1-form');
+            let mudou = false;
+            form?.addEventListener('input', e => { if (e.target.name?.startsWith('m[')) mudou = true; });
+            form?.addEventListener('submit', () => { mudou = false; });
+            window.addEventListener('beforeunload', e => { if (mudou) { e.preventDefault(); e.returnValue = ''; } });
+        })();
+    </script>
+}

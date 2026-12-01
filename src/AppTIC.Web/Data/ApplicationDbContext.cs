@@ -37,6 +37,10 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
     public DbSet<Declaracao> Declaracoes => Set<Declaracao>();
     public DbSet<DeclaracaoVersao> DeclaracaoVersoes => Set<DeclaracaoVersao>();
     public DbSet<DeclaracaoCirculacao> DeclaracaoCirculacoes => Set<DeclaracaoCirculacao>();
+    public DbSet<Viatura> Viaturas => Set<Viatura>();
+    public DbSet<PlanoViatura> PlanoViaturas => Set<PlanoViatura>();
+    public DbSet<EstadiaTerminal> EstadiasTerminal => Set<EstadiaTerminal>();
+    public DbSet<EstadiaServico> EstadiaServicos => Set<EstadiaServico>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -192,6 +196,39 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
             e.HasKey(x => new { x.PedidoId, x.Data });
             e.HasOne(x => x.Pedido).WithMany(p => p.Dias).HasForeignKey(x => x.PedidoId).OnDelete(DeleteBehavior.Cascade);
             e.HasQueryFilter(x => _isAdmin || x.Pedido!.OperadorId == _operadorId || x.Pedido.Operador!.GrupoId == _operadorId);
+        });
+
+        // Simulação de operação (só Admin): frota, plano de viaturas do dia e registo das entradas no terminal.
+        b.Entity<Viatura>(e =>
+        {
+            e.ToTable("viaturas");
+            e.HasIndex(x => new { x.Matricula, x.OperadorNome }).IsUnique();
+        });
+
+        b.Entity<PlanoViatura>(e =>
+        {
+            e.ToTable("plano_viaturas");
+            e.HasIndex(x => new { x.Data, x.CirculacaoId, x.Matricula }).IsUnique();
+            e.HasIndex(x => new { x.Data, x.Matricula });
+            e.HasOne(x => x.Circulacao).WithMany().HasForeignKey(x => x.CirculacaoId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<EstadiaTerminal>(e =>
+        {
+            e.ToTable("estadias_terminal");
+            e.HasIndex(x => new { x.Data, x.Matricula });
+            e.Property(x => x.Tarifa).HasPrecision(10, 2);
+            e.Ignore(x => x.NoTerminal);
+        });
+
+        b.Entity<EstadiaServico>(e =>
+        {
+            e.ToTable("estadia_servicos");
+            e.HasIndex(x => new { x.Data, x.CirculacaoId });
+            e.Property(x => x.Modo).HasConversion<string>().HasMaxLength(20);
+            e.Ignore(x => x.MatriculaCoincide);
+            e.HasOne(x => x.Estadia).WithMany(s => s.Servicos).HasForeignKey(x => x.EstadiaId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.Circulacao).WithMany().HasForeignKey(x => x.CirculacaoId).OnDelete(DeleteBehavior.SetNull);
         });
 
         // Segmentação por login: cada entidade com dono só é visível ao próprio dono, ou a um Admin.

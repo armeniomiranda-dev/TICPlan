@@ -1,0 +1,216 @@
+/* Simulação de operação: plano de viaturas, ecrã da entrada e registo. */
+.op-toolbar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; margin-bottom: .75rem; }
+.op-toolbar .form-label { margin-bottom: .1rem; font-size: .8rem; color: var(--bs-secondary-color); }
+.op-resumo { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: .75rem; }
+.op-resumo .kpi { border: 1px solid var(--bs-border-color); border-radius: .5rem; padding: .35rem .75rem; background: var(--bs-body-bg); min-width: 8.5rem; }
+.op-resumo .kpi strong { display: block; font-size: 1.25rem; line-height: 1.2; }
+.op-resumo .kpi span { font-size: .75rem; color: var(--bs-secondary-color); }
+
+/* Matrícula com o aspeto de uma chapa portuguesa (faixa azul à esquerda). */
+.chapa { display: inline-flex; align-items: center; gap: .25rem; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-weight: 700;
+    letter-spacing: .04em; background: #fff; color: #111; border: 1px solid #333; border-left: .5rem solid #1f4fb4; border-radius: .25rem;
+    padding: 0 .35rem; font-size: .82rem; line-height: 1.5; white-space: nowrap; }
+.chapa.ficticia { border-left-color: #8a8f98; }
+.chapa.nao-autorizada { border-color: #b02a37; color: #b02a37; }
+.chapa .remover { border: 0; background: none; color: #6c757d; padding: 0 0 0 .15rem; line-height: 1; cursor: pointer; }
+.chapa .remover:hover { color: #b02a37; }
+.chapa-grande { font-size: 2rem; padding: .1rem .75rem; border-left-width: 1.1rem; }
+
+.op-tabela { font-size: .85rem; }
+.op-tabela td, .op-tabela th { vertical-align: middle; }
+.op-tabela .matriculas { display: flex; flex-wrap: wrap; gap: .25rem; align-items: center; min-width: 14rem; }
+.op-tabela .matriculas input { width: 7.5rem; font-size: .8rem; padding: .05rem .35rem; }
+.op-tipo { font-size: .7rem; font-weight: 600; text-transform: uppercase; border-radius: .25rem; padding: .05rem .35rem; }
+.op-tipo.Termina { background: #fde2e1; color: #8a1c1c; }
+.op-tipo.Inicia { background: #dff3e8; color: #0f5132; }
+.op-tipo.Passagem { background: #e2e8f7; color: #1d3f8a; }
+.op-estado { font-size: .72rem; }
+.op-cor { display: inline-block; width: .6rem; height: .6rem; border-radius: 50%; margin-right: .3rem; vertical-align: middle; }
+.op-viatura-seq { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; }
+.op-viatura-seq .passo { border: 1px solid var(--bs-border-color); border-radius: .35rem; padding: .1rem .4rem; font-size: .78rem; background: var(--bs-tertiary-bg); }
+.op-viatura-seq .elo { font-size: .72rem; color: var(--bs-secondary-color); }
+.op-viatura-seq .elo.encadeado { color: #0f5132; font-weight: 600; }
+
+/* Ecrã da entrada */
+.op-portico { border: 2px solid var(--mobt-preto, #050505); border-radius: .75rem; overflow: visible; } /* visible: o menu Cenários não pode ficar cortado */
+.op-portico .cabeca { background: var(--mobt-preto, #050505); color: var(--mobt-verde, #62FFC8); padding: .5rem .9rem; display: flex; justify-content: space-between; align-items: center; border-radius: calc(.75rem - 2px) calc(.75rem - 2px) 0 0; }
+.op-portico .cabeca .relogio { font-family: ui-monospace, Consolas, monospace; font-size: 1.4rem; color: #fff; }
+.op-portico .corpo { padding: .9rem; }
+.op-leitura { font-family: ui-monospace, Consolas, monospace; font-size: 1.6rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; text-align: center; }
+.op-cenarios .btn { font-size: .8rem; }
+.op-resultado { border-radius: .5rem; padding: .75rem .9rem; margin-top: .75rem; border: 1px solid transparent; }
+.op-resultado.entrou { background: #e0fff4; border-color: #9fe8cf; }
+.op-resultado.escolher { background: #fff7e0; border-color: #f2d58b; }
+.op-resultado.erro { background: #fde2e1; border-color: #f1aeb5; }
+.op-resultado.continuar { background: #e7efff; border-color: #a9c1f5; }
+.op-resultado h3 { font-size: 1rem; margin-bottom: .35rem; }
+.op-cais-grande { font-size: 1.8rem; font-weight: 700; line-height: 1; }
+.op-cais-antigo { text-decoration: line-through; color: var(--bs-secondary-color); font-size: 1.1rem; margin-right: .35rem; }
+.op-candidatos { max-height: 22rem; overflow: auto; }
+.op-candidatos tr.planeado td { background: #e0fff4; }
+.op-dentro .estadia { border: 1px solid var(--bs-border-color); border-radius: .5rem; padding: .45rem .6rem; margin-bottom: .4rem; display: grid; grid-template-columns: auto 1fr auto; gap: .5rem; align-items: center; }
+.op-dentro .cais { font-weight: 700; font-size: 1.05rem; min-width: 2.6rem; text-align: center; background: var(--bs-tertiary-bg); border-radius: .35rem; padding: .15rem .3rem; }
+.op-dentro .cais.reatribuido { background: #fff3cd; }
+.op-dentro .cais.sem { background: #fde2e1; }
+.op-dentro .det { font-size: .8rem; }
+.op-proximos { font-size: .8rem; max-height: 22rem; overflow: auto; }
+.op-proximos button { font-size: .75rem; padding: 0 .35rem; }
+.op-atraso.pos { color: #b02a37; font-weight: 600; }
+.op-atraso.neg { color: #0f5132; }
+.op-coincide { color: #0f5132; }
+.op-nao-coincide { color: #b02a37; font-weight: 600; }
+
+/* Simulação num só ecrã: fluxo horizontal ① entrada → ② permanência → ③ saída e tarifa */
+.op-etapa { position: relative; }
+.op-etapa-titulo { display: flex; align-items: center; gap: .4rem; font-weight: 700; font-size: .95rem; margin-bottom: .4rem; text-transform: uppercase; letter-spacing: .04em; }
+.op-etapa-titulo .num { display: inline-grid; place-items: center; width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--mobt-preto, #050505); color: var(--mobt-verde, #62FFC8); font-size: .85rem; }
+@media (min-width: 1200px) {
+    .op-fluxo > .op-etapa + .op-etapa::before { content: "➜"; position: absolute; left: -.55rem; top: .05rem; font-size: 1.2rem; color: var(--bs-secondary-color); }
+}
+.op-dentro { max-height: 34rem; overflow: auto; }
+.op-dentro .estadia.excede { border-color: #f1aeb5; background: #fff8f8; }
+.op-perm-barra { height: .35rem; background: var(--bs-tertiary-bg); border-radius: .2rem; margin-top: .3rem; overflow: hidden; }
+.op-perm-barra .cheio { height: 100%; background: #62c99e; }
+.op-perm-barra .cheio.excede { background: #dc3545; }
+.op-perm-info { display: flex; justify-content: space-between; gap: .5rem; margin-top: .15rem; }
+.op-saidas { font-size: .8rem; max-height: 30rem; overflow: auto; }
+.op-saidas td, .op-saidas th { vertical-align: top; }
+.op-resultado.saiu { background: #f1f3f5; border-color: #ced4da; }
+.chapa.usavel { cursor: pointer; }
+.chapa.usavel:hover { outline: 2px solid var(--mobt-verde, #62FFC8); }
+.op-linha-atrasada td { background: #fff8f8; }
+.op-plano-lista { max-height: 65vh; overflow: auto; }
+
+/* Faixa dos cais do terminal: livre / ocupado / fora de serviço (contingência) */
+.op-cais-faixa { display: flex; flex-wrap: wrap; gap: .3rem; }
+.op-cais-lugar { display: flex; flex-direction: column; align-items: center; min-width: 4.6rem; padding: .2rem .35rem; border-radius: .4rem; border: 1px solid var(--bs-border-color); background: #e0fff4; font-size: .75rem; line-height: 1.15; cursor: pointer; }
+.op-cais-lugar .nome { font-weight: 700; font-size: .85rem; }
+.op-cais-lugar .ocup { font-family: ui-monospace, Consolas, monospace; white-space: nowrap; }
+.op-cais-lugar.livre { border-color: #9fe8cf; }
+.op-cais-lugar.ocupado { background: var(--mobt-preto, #050505); color: #fff; border-color: var(--mobt-preto, #050505); }
+.op-cais-lugar.fora { background: repeating-linear-gradient(45deg, #fde2e1 0 6px, #f8c9cc 6px 12px); color: #b02a37; border-color: #f1aeb5; text-decoration: line-through; }
+.op-cais-lugar:hover { outline: 2px solid var(--mobt-verde, #62FFC8); }
+.op-resultado.contingencia { background: #fff3e6; border-color: #f5c08b; }
+
+/* Play da simulação */
+.op-play-feed { max-height: 11rem; overflow: auto; padding: .25rem .6rem; }
+.op-play-feed li { padding: .1rem 0; border-bottom: 1px dashed var(--bs-border-color-translucent); }
+.op-play-feed li .quando { font-family: ui-monospace, Consolas, monospace; font-weight: 700; margin-right: .4rem; color: var(--bs-secondary-color); }
+.op-play-feed li .bi { margin-right: .15rem; }
+.op-play-feed .chapa { font-size: .75rem; }
+
+/* Quadro do plano: planeado vs operação */
+.op-grupo-col { text-align: center; font-size: .7rem; text-transform: uppercase; letter-spacing: .05em; color: var(--bs-secondary-color); }
+.op-tabela th.real, .op-tabela td.real { background: #f4fbf8; }
+.op-real-linha { white-space: nowrap; min-height: 1.6rem; display: flex; align-items: center; gap: .15rem; }
+td.text-end .op-real-linha { justify-content: flex-end; }
+
+/* Dispositivo da barreira: verificações e probabilidades */
+.op-verificacoes li { padding: .05rem 0; }
+.op-resultado.entrou.com-avisos { background: #fff9e6; border-color: #f2d58b; }
+.op-resultado.entrou.com-erros { background: #fde2e1; border-color: #f1aeb5; }
+.op-prob { min-width: 5.5rem; }
+.op-prob-barra { height: .3rem; background: var(--bs-tertiary-bg); border-radius: .2rem; overflow: hidden; margin-top: .15rem; }
+.op-prob-barra > div { height: 100%; background: #f0ad4e; }
+.op-recalculo summary { cursor: pointer; color: var(--bs-primary-text-emphasis); }
+
+/* Matrículas do dia seguinte (D-1) */
+.form-control.is-warning { border-color: #f0ad4e; }
+.op-envio summary { cursor: pointer; }
+
+/* Escala do tempo: 23:00 da véspera → 01:00 do dia seguinte */
+.op-escala { border: 1px solid var(--bs-border-color); border-radius: .5rem; padding: .4rem .75rem .2rem; background: var(--bs-body-bg); }
+.op-escala-pista { position: relative; padding-top: 2.6rem; padding-bottom: 1.1rem; }
+.op-escala-zonas, .op-escala-hist { position: absolute; left: .5rem; right: .5rem; top: 0; height: 2.6rem; }
+.op-escala-zonas .zona { position: absolute; top: 0; bottom: -1.2rem; }
+.op-escala-zonas .vespera, .op-escala-zonas .seguinte { background: repeating-linear-gradient(45deg, #fff3cd 0 6px, #ffe9a8 6px 12px); opacity: .7; }
+.op-escala-zonas .gama { background: rgba(98, 255, 200, .25); border-left: 2px solid #20c997; border-right: 2px solid #20c997; }
+.op-escala-hist .barra { position: absolute; bottom: 0; padding: 0; border: 0; background: #ced4da; border-radius: 2px 2px 0 0; display: flex; flex-direction: column-reverse; overflow: hidden; cursor: pointer; }
+.op-escala-hist .barra:hover { background: #adb5bd; }
+.op-escala-hist .barra.fora { opacity: .35; }
+.op-escala-hist .barra .feitos { width: 100%; background: #20c997; }
+.op-escala-pista .form-range { position: relative; padding: 0 .5rem; margin: 0; }
+.op-escala-marcas { position: absolute; left: .5rem; right: .5rem; bottom: 0; height: 1rem; font-size: .65rem; color: var(--bs-secondary-color); }
+.op-escala-marcas .marca { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.op-escala-marcas .marca.meia-noite { color: #b02a37; font-weight: 700; }
+.op-escala-marcas .marca:first-child { transform: none; }
+.op-escala-marcas .marca:last-child { transform: translateX(-100%); }
+
+/* Reorganização: barra de comando, situação, separadores */
+.op-comando .form-label, .op-comando legend.form-label { font-size: .7rem; text-transform: uppercase; letter-spacing: .04em; color: var(--bs-secondary-color); margin-bottom: .1rem; float: none; width: auto; }
+.op-relogio-grande { font-size: 1.9rem; line-height: 1; }
+.op-comando .op-escala { border: 0; padding: 0; background: none; }
+.op-escala-hist .barra .outrodia { width: 100%; background: #6ea8fe; }
+.op-escala-legenda .cor { display: inline-block; width: .7rem; height: .7rem; border-radius: 2px; margin: 0 .2rem 0 .6rem; vertical-align: -1px; }
+.op-escala-legenda .cor.porvir { background: #ced4da; }
+.op-escala-legenda .cor.feitos { background: #20c997; }
+.op-escala-legenda .cor.outrodia { background: #6ea8fe; }
+.op-escala-legenda .cor.gama { background: rgba(98, 255, 200, .5); border: 1px solid #20c997; }
+.op-situacao { display: flex; flex-wrap: wrap; gap: .3rem 1.1rem; padding: .4rem .6rem; border-radius: .4rem; background: var(--bs-tertiary-bg); font-size: .9rem; }
+.op-situacao .item { white-space: nowrap; }
+.op-separadores .nav-link { padding: .4rem .7rem; font-size: .9rem; }
+.op-separadores-corpo { border: 1px solid var(--bs-border-color); border-top: 0; border-radius: 0 0 .5rem .5rem; background: var(--bs-body-bg); min-height: 14rem; }
+.op-separadores-corpo .op-proximos, .op-separadores-corpo .op-dentro, .op-separadores-corpo .op-saidas { max-height: 26rem; }
+.op-separadores-corpo .op-play-feed { max-height: 26rem; }
+#op-play-painel:not([hidden]) + .op-play-vazio { display: none; }
+.op-ajuda summary { cursor: pointer; }
+.op-ajuda[open] { max-width: 60rem; }
+
+/* "Sai com…": serviço de saída de quem está no terminal */
+.op-sai-com { font-size: .8rem; margin-top: .15rem; color: var(--bs-primary-text-emphasis); }
+.op-sai-com.pendente { color: var(--bs-warning-text-emphasis); }
+.op-sai-escolha table { font-size: .78rem; }
+
+/* Informação ao público: quadro de partidas e chegadas */
+.op-publico { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+@media (max-width: 1199px) { .op-publico { grid-template-columns: 1fr; } }
+.op-quadro { background: #0b1220; color: #f8f9fa; border-radius: .5rem; padding: .5rem .75rem; }
+.op-quadro h2 { font-size: 1rem; color: #ffd43b; margin: 0 0 .3rem; text-transform: uppercase; letter-spacing: .06em; }
+.op-quadro table { width: 100%; border-collapse: collapse; }
+.op-quadro th { font-size: .7rem; color: #adb5bd; text-transform: uppercase; font-weight: 500; padding: .2rem .3rem; border-bottom: 1px solid #343a40; }
+.op-quadro td { padding: .3rem; border-bottom: 1px solid #1f2937; vertical-align: top; }
+.op-quadro .hora { font-family: ui-monospace, Consolas, monospace; font-weight: 700; color: #ffd43b; white-space: nowrap; }
+.op-quadro .local { font-weight: 600; }
+.op-quadro .servico { font-size: .72rem; color: #adb5bd; font-weight: 400; }
+.op-quadro .cais { font-family: ui-monospace, Consolas, monospace; font-weight: 700; font-size: 1.15rem; color: #62ffc8; white-space: nowrap; }
+.op-quadro .cais.alterado { color: #ff922b; }
+.op-quadro .cais .nota { font-size: .65rem; font-family: inherit; text-transform: uppercase; }
+.op-quadro .situacao { white-space: nowrap; font-size: .85rem; }
+.op-quadro .vazio { color: #6c757d; text-align: center; }
+.op-quadro tr.embarque .situacao { color: #62ffc8; font-weight: 700; animation: op-pisca 1.2s steps(2, start) infinite; }
+.op-quadro tr.nocais .situacao, .op-quadro tr.chegou .situacao { color: #62ffc8; }
+.op-quadro tr.atrasado .situacao { color: #ff6b6b; font-weight: 600; }
+.op-quadro tr.aviso .situacao { color: #ffa94d; }
+.op-quadro tr.partiu { opacity: .45; }
+@keyframes op-pisca { to { visibility: hidden; } }
+.op-publico-compacto .op-quadro td, .op-publico-compacto .op-quadro th { padding: .15rem .25rem; }
+.op-publico-compacto .op-quadro .cais { font-size: 1rem; }
+
+/* Página em ecrã inteiro */
+.op-publico-pagina { background: #050a14; color: #f8f9fa; min-height: 100vh; padding: 1rem 1.5rem; }
+.op-publico-cabeca { display: flex; align-items: center; gap: 1rem; margin-bottom: 1rem; }
+.op-publico-cabeca .titulo { font-size: 1.6rem; font-weight: 700; }
+.op-publico-cabeca .subtitulo { color: #adb5bd; text-transform: capitalize; }
+.op-publico-cabeca .relogio { margin-left: auto; font-family: ui-monospace, Consolas, monospace; font-size: 3rem; font-weight: 700; color: #ffd43b; }
+.op-publico-pagina .op-quadro { font-size: 1.25rem; }
+.op-publico-pagina .op-quadro h2 { font-size: 1.4rem; }
+.op-publico-pagina .op-quadro .cais { font-size: 1.8rem; }
+.op-publico-rodape { margin-top: 1rem; color: #6c757d; font-size: .85rem; }
+.op-quadro .cais.indicar { font-size: .75rem !important; color: #adb5bd; font-family: inherit; text-transform: uppercase; }
+
+/* Quadro público no separador da simulação: validação (matrículas e IDs da circulação) */
+.op-publico-validacao { grid-template-columns: 1fr; }
+.op-quadro .validacao { font-size: .75rem; min-width: 12rem; }
+.op-quadro .validacao .viatura { white-space: nowrap; }
+.op-quadro .validacao .mat { font-family: ui-monospace, Consolas, monospace; font-weight: 700; background: #f8f9fa; color: #050505; border-left: .35rem solid #0d47a1; border-radius: .15rem; padding: 0 .3rem; }
+.op-quadro .validacao .ok { color: #62ffc8; }
+.op-quadro .validacao .mau, .op-quadro .validacao + .mau { color: #ff6b6b; font-weight: 600; }
+.op-quadro .validacao .aviso { color: #ffa94d; }
+.op-quadro .validacao .onde, .op-quadro .validacao .planeada, .op-quadro .validacao .ids { color: #adb5bd; }
+.op-quadro .validacao .ids { font-family: ui-monospace, Consolas, monospace; font-size: .7rem; }
+.op-quadro tr.incoerente { outline: 2px solid #ff6b6b; outline-offset: -2px; }
+.op-coerencia { padding: .35rem .6rem; border-radius: .4rem; }
+.op-coerencia.ok { background: #e0fff4; color: #0f5132; }
+.op-coerencia.mau { background: #fde2e1; color: #842029; }
+.op-publico-validacao .op-quadro { max-height: 32rem; overflow: auto; }
+.op-publico-validacao .op-quadro thead th { position: sticky; top: 0; background: #0b1220; }

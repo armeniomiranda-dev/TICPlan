@@ -1,0 +1,76 @@
+@{
+    Layout = null;
+    var data = (DateOnly)ViewBag.Data;
+}
+<!DOCTYPE html>
+<html lang="pt-PT" data-bs-theme="dark">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Partidas e chegadas · TIC Campanhã</title>
+    <link rel="icon" type="image/png" href="~/img/mobt-icone.png" />
+    <link rel="stylesheet" href="~/lib/bootstrap/dist/css/bootstrap.min.css" />
+    <link rel="stylesheet" href="~/lib/bootstrap-icons/font/bootstrap-icons.min.css" />
+    <link rel="stylesheet" href="~/css/operacao.css" asp-append-version="true" />
+</head>
+<body class="op-publico-pagina">
+    <header class="op-publico-cabeca">
+        <div>
+            <div class="titulo">Terminal Intermodal de Campanhã</div>
+            <div class="subtitulo" id="pub-dia"></div>
+        </div>
+        <span id="pub-modo" class="badge text-bg-warning" hidden>SIMULAÇÃO</span>
+        <div class="relogio" id="pub-relogio">--:--</div>
+    </header>
+    <main id="pub-quadro" class="op-publico" data-estado="@Url.Action("Estado")" data-dia="@data.ToString("yyyy-MM-dd")" aria-live="polite"></main>
+    <footer class="op-publico-rodape" id="pub-rodape">A ligar à simulação…</footer>
+
+    <script>window.appTic = { token: () => '' };</script>
+    <script src="~/js/operacao-comum.js" asp-append-version="true"></script>
+    <script src="~/js/operacao-publico.js" asp-append-version="true"></script>
+    <script>
+        // Acompanha a simulação aberta noutra janela (BroadcastChannel); sem simulação, mostra o dia escolhido à hora real.
+        (() => {
+            const { hora, get, publico } = opTic;
+            const quadro = document.getElementById('pub-quadro');
+            let dia = quadro.dataset.dia, minuto = null, versao = null, estado = null, simulado = false;
+
+            async function carregar() {
+                try { estado = await get(`${quadro.dataset.estado}?data=${dia}`); }
+                catch (e) { document.getElementById('pub-rodape').textContent = 'Sem ligação: ' + e.message; }
+            }
+            function desenhar() {
+                if (minuto == null) return;
+                publico.render(quadro, estado, minuto, { max: 14 });
+                document.getElementById('pub-relogio').textContent = hora(minuto);
+                document.getElementById('pub-dia').textContent = new Date(dia + 'T12:00').toLocaleDateString('pt-PT', { weekday: 'long', day: 'numeric', month: 'long' });
+                document.getElementById('pub-modo').hidden = !simulado;
+                document.getElementById('pub-rodape').textContent = simulado
+                    ? 'A acompanhar a simulação de operação. O cais é o real quando o autocarro já está no terminal; senão, o do plano.'
+                    : 'Hora real. Abra a simulação para acompanhar a hora simulada.';
+            }
+
+            const canal = 'BroadcastChannel' in window ? new BroadcastChannel(publico.CANAL) : null;
+            canal?.addEventListener('message', async ev => {
+                const m = ev.data;
+                if (!m || m.pedido) return;
+                simulado = true;
+                const mudou = m.data !== dia || m.versao !== versao;
+                dia = m.data; minuto = m.minuto; versao = m.versao;
+                if (mudou || !estado) await carregar();
+                desenhar();
+            });
+            canal?.postMessage({ pedido: true });
+
+            // Sem simulação a responder: hora real, a atualizar sozinho.
+            setTimeout(async () => {
+                if (simulado) return;
+                const agora = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
+                minuto = agora(); await carregar(); desenhar();
+                setInterval(() => { if (!simulado) { minuto = agora(); desenhar(); } }, 15000);
+                setInterval(async () => { if (!simulado) { await carregar(); desenhar(); } }, 60000);
+            }, 2500);
+        })();
+    </script>
+</body>
+</html>

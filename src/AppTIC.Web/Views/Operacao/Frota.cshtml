@@ -1,0 +1,183 @@
+@model List<AppTIC.Web.Models.Domain.Viatura>
+@{
+    ViewData["Title"] = "Frota (matrículas)";
+    var correspondencias = (Dictionary<string, List<string>>)ViewBag.Correspondencias;
+    var operadores = (List<AppTIC.Web.Models.Domain.Operador>)ViewBag.Operadores;
+    // Operador da aplicação que corresponde a cada nome da frota (para pré-selecionar ao editar).
+    var operadorPorNome = Model.Select(v => v.OperadorNome).Distinct()
+        .ToDictionary(n => n, n => operadores.FirstOrDefault(o => AppTIC.Web.Services.FrotaOperadores.Corresponde(n, o))?.Id);
+    var grupos = Model.GroupBy(v => v.OperadorNome).OrderByDescending(g => g.Count()).ToList();
+}
+@section Head {
+    <link rel="stylesheet" href="~/css/operacao.css" asp-append-version="true" />
+}
+
+<h1 class="h3 mb-1"><i class="bi bi-truck-front"></i> Frota declarada no TIC</h1>
+<p class="text-body-secondary small">
+    Matrículas por operador e se estão autorizadas a entrar. O plano de viaturas gerado usa só as autorizadas; à entrada, uma matrícula da frota
+    limita os serviços sugeridos aos do seu operador. O nome do operador na lista liga-se aos operadores da aplicação pela designação ou abreviatura.
+</p>
+
+<div class="row g-3">
+    <div class="col-lg-5">
+        <div class="card">
+            <div class="card-header py-2"><h2 class="h6 mb-0">Por operador</h2></div>
+            <table class="table table-sm mb-0">
+                <thead class="table-light"><tr><th scope="col">Operador (lista)</th><th scope="col">Operador na aplicação</th><th scope="col" class="text-end">Autorizadas</th><th scope="col" class="text-end">Não autoriz.</th></tr></thead>
+                <tbody>
+                    @foreach (var g in grupos)
+                    {
+                        var liga = correspondencias.GetValueOrDefault(g.Key) ?? [];
+                        <tr>
+                            <td>@g.Key</td>
+                            <td>@if (liga.Count == 0) { <span class="text-body-secondary small">sem correspondência</span> } else { @string.Join(", ", liga) }</td>
+                            <td class="text-end">@g.Count(v => v.Autorizada)</td>
+                            <td class="text-end">@g.Count(v => !v.Autorizada)</td>
+                        </tr>
+                    }
+                </tbody>
+                <tfoot><tr><th scope="row">Total</th><td></td><th class="text-end">@Model.Count(v => v.Autorizada)</th><th class="text-end">@Model.Count(v => !v.Autorizada)</th></tr></tfoot>
+            </table>
+        </div>
+
+        <div class="card mt-3">
+            <div class="card-header py-2"><h2 class="h6 mb-0">Carregar matrícula</h2></div>
+            <div class="card-body">
+                <form method="post" asp-action="FrotaAdicionar">
+                    <div class="mb-2">
+                        <label class="form-label small mb-1" for="matricula">Matrícula</label>
+                        <input id="matricula" name="matricula" type="text" class="form-control form-control-sm font-monospace text-uppercase"
+                               maxlength="20" required autocomplete="off" placeholder="AA-00-BB" />
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small mb-1" for="operadorId">Operador</label>
+                        <select id="operadorId" name="operadorId" class="form-select form-select-sm" required>
+                            <option value="">— escolha —</option>
+                            @foreach (var o in operadores)
+                            {
+                                <option value="@o.Id">@o.Designacao@(string.IsNullOrWhiteSpace(o.Abreviatura) ? "" : $" ({o.Abreviatura})")</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="form-check form-switch mb-2">
+                        <input class="form-check-input" type="checkbox" role="switch" id="autorizada" name="autorizada" value="true" checked />
+                        <input type="hidden" name="autorizada" value="false" />
+                        <label class="form-check-label small" for="autorizada">Autorizada: <span id="autorizada-texto">Sim</span></label>
+                    </div>
+                    <button type="submit" class="btn btn-sm btn-primary"><i class="bi bi-plus-lg"></i> Carregar</button>
+                </form>
+                <form method="post" asp-action="FrotaImportar" class="mt-3 pt-2 border-top"
+                      onsubmit="return confirm('Repor a lista de referência? Acrescenta e atualiza as matrículas dessa lista.');">
+                    <button type="submit" name="referencia" value="true" class="btn btn-sm btn-outline-secondary" title="Volta a carregar a lista de referência incluída na aplicação"><i class="bi bi-arrow-repeat"></i> Repor lista de referência</button>
+                </form>
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-7">
+        <div class="card">
+            <div class="card-header py-2 d-flex justify-content-between align-items-center">
+                <h2 class="h6 mb-0">Matrículas (@Model.Count)</h2>
+                <input id="frota-filtro" type="search" class="form-control form-control-sm w-auto" placeholder="Filtrar…" aria-label="Filtrar matrículas" />
+            </div>
+            <div style="max-height: 38rem; overflow: auto;">
+                <table class="table table-sm mb-0" id="frota-tabela">
+                    <thead class="table-light sticky-top"><tr><th scope="col">Matrícula</th><th scope="col">Operador</th><th scope="col">Autorizada</th><th scope="col" class="text-end"><span class="visually-hidden">Ações</span></th></tr></thead>
+                    <tbody>
+                        @foreach (var v in Model)
+                        {
+                            var opId = operadorPorNome.GetValueOrDefault(v.OperadorNome);
+                            <tr>
+                                <td><span class="chapa @(v.Autorizada ? "" : "nao-autorizada")">@v.Matricula</span></td>
+                                <td>@v.OperadorNome</td>
+                                <td>@(v.Autorizada ? "SIM" : "NÃO")</td>
+                                <td class="text-end text-nowrap">
+                                    <button type="button" class="btn btn-sm btn-link p-0 me-2 frota-editar" title="Editar @v.Matricula" aria-label="Editar @v.Matricula"
+                                            data-id="@v.Id" data-matricula="@v.Matricula" data-operador="@v.OperadorNome" data-operador-id="@(opId?.ToString() ?? "")"
+                                            data-autorizada="@(v.Autorizada ? "1" : "0")"><i class="bi bi-pencil"></i></button>
+                                    <button type="button" class="btn btn-sm btn-link p-0 text-danger frota-apagar" title="Apagar @v.Matricula" aria-label="Apagar @v.Matricula"
+                                            data-id="@v.Id" data-matricula="@v.Matricula" data-operador="@v.OperadorNome"><i class="bi bi-trash"></i></button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+<form id="frota-apagar-form" method="post" asp-action="FrotaApagar" hidden><input type="hidden" name="id" /></form>
+
+<div class="modal fade" id="frota-modal" tabindex="-1" aria-labelledby="frota-modal-titulo" aria-hidden="true">
+    <div class="modal-dialog modal-sm">
+        <form class="modal-content" method="post" asp-action="FrotaEditar">
+            <div class="modal-header py-2">
+                <h2 class="modal-title h6" id="frota-modal-titulo">Editar matrícula</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <input type="hidden" name="id" id="editar-id" />
+                <div class="mb-2">
+                    <label class="form-label small mb-1" for="editar-matricula">Matrícula</label>
+                    <input id="editar-matricula" name="matricula" type="text" class="form-control form-control-sm font-monospace text-uppercase" maxlength="20" required autocomplete="off" />
+                </div>
+                <div class="mb-2">
+                    <label class="form-label small mb-1" for="editar-operador">Operador</label>
+                    <select id="editar-operador" name="operadorId" class="form-select form-select-sm">
+                        <option value="" id="editar-operador-atual">Manter o atual</option>
+                        @foreach (var o in operadores)
+                        {
+                            <option value="@o.Id">@o.Designacao@(string.IsNullOrWhiteSpace(o.Abreviatura) ? "" : $" ({o.Abreviatura})")</option>
+                        }
+                    </select>
+                </div>
+                <div class="form-check form-switch">
+                    <input class="form-check-input" type="checkbox" role="switch" id="editar-autorizada" name="autorizada" value="true" />
+                    <input type="hidden" name="autorizada" value="false" />
+                    <label class="form-check-label small" for="editar-autorizada">Autorizada: <span id="editar-autorizada-texto">Sim</span></label>
+                </div>
+            </div>
+            <div class="modal-footer py-2">
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+                <button type="submit" class="btn btn-sm btn-primary"><i class="bi bi-check-lg"></i> Guardar</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        document.getElementById('frota-filtro').addEventListener('input', e => {
+            const q = e.target.value.toUpperCase().replace(/[^A-Z0-9 ]/g, '');
+            document.querySelectorAll('#frota-tabela tbody tr').forEach(tr => { tr.hidden = q && !tr.textContent.toUpperCase().includes(q); });
+        });
+        const aut = document.getElementById('autorizada');
+        aut.addEventListener('change', () => { document.getElementById('autorizada-texto').textContent = aut.checked ? 'Sim' : 'Não'; });
+
+        const modal = new bootstrap.Modal(document.getElementById('frota-modal'));
+        const editAut = document.getElementById('editar-autorizada');
+        const editAutTexto = () => { document.getElementById('editar-autorizada-texto').textContent = editAut.checked ? 'Sim' : 'Não'; };
+        editAut.addEventListener('change', editAutTexto);
+
+        document.getElementById('frota-tabela').addEventListener('click', e => {
+            const editar = e.target.closest('.frota-editar');
+            if (editar) {
+                const d = editar.dataset;
+                document.getElementById('editar-id').value = d.id;
+                document.getElementById('editar-matricula').value = d.matricula;
+                document.getElementById('editar-operador-atual').textContent = 'Manter: ' + d.operador;
+                document.getElementById('editar-operador').value = d.operadorId || '';
+                editAut.checked = d.autorizada === '1';
+                editAutTexto();
+                modal.show();
+                return;
+            }
+            const apagar = e.target.closest('.frota-apagar');
+            if (apagar && confirm(`Apagar a matrícula ${apagar.dataset.matricula} de ${apagar.dataset.operador}?`)) {
+                const f = document.getElementById('frota-apagar-form');
+                f.elements.id.value = apagar.dataset.id;
+                f.submit();
+            }
+        });
+    </script>
+}

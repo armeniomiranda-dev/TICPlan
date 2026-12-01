@@ -1,0 +1,359 @@
+@{
+    ViewData["Title"] = "Simulação de operação do terminal";
+    var data = (DateOnly)ViewBag.Data;
+    var pt = System.Globalization.CultureInfo.GetCultureInfo("pt-PT");
+    var inv = System.Globalization.CultureInfo.InvariantCulture;
+}
+@section Head {
+    <link rel="stylesheet" href="~/css/operacao.css" asp-append-version="true" />
+}
+
+<div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+    <div>
+        <h1 class="h3 mb-0"><i class="bi bi-upc-scan"></i> Simulação de operação do terminal</h1>
+        <details class="small text-body-secondary op-ajuda">
+            <summary>Como funciona</summary>
+            <ol class="mb-1 ps-3">
+                <li><strong>Escolha o dia e a hora</strong> na barra de comando (arraste a escala ou carregue em Play para o dia correr sozinho).</li>
+                <li><strong>Barreira</strong>: leia uma matrícula. Se estiver planeada para um serviço por realizar, o check-in é automático e o cais é confirmado ou reatribuído;
+                    se não, aparecem os serviços prováveis desse operador. Se o serviço termina no TIC, pergunta se inicia outro sem sair (ficam no mesmo cais).</li>
+                <li><strong>No terminal</strong>: quem está dentro, em que cais, há quanto tempo e quanto pagaria se saísse agora. <strong>Saídas</strong>: a tarifa cobrada.</li>
+                <li><strong>Plano de viaturas do dia</strong> (em baixo): o planeado (matrículas dos operadores e cais) e, ao lado, o que aconteceu. Também pode marcar aqui Entrou/Saiu.</li>
+                <li><strong>Contingências</strong>: clique num cais para o pôr fora de serviço, ou use o menu Cenários. Os cais dos serviços por vir são recalculados.</li>
+            </ol>
+            A gama horária isola uma parte do dia (plano, indicadores, cenários e play). A escala vai das 23:00 da véspera à 01:00 do dia seguinte porque os carros dos serviços da meia-noite chegam no dia anterior.
+        </details>
+    </div>
+    <div class="d-flex gap-2">
+        <a class="btn btn-outline-secondary btn-sm" asp-action="Frota"><i class="bi bi-truck-front"></i> Frota</a>
+        <a class="btn btn-outline-secondary btn-sm" id="op-link-registo" asp-action="Registo" asp-route-data="@data.ToString("yyyy-MM-dd")"><i class="bi bi-journal-check"></i> Registo de operação</a>
+        <button id="op-reiniciar" type="button" class="btn btn-outline-danger btn-sm" title="Apaga as entradas e saídas simuladas deste dia; o plano de viaturas mantém-se"><i class="bi bi-arrow-counterclockwise"></i> Reiniciar o dia</button>
+    </div>
+</div>
+
+<div id="op-sim" data-estado="@Url.Action("Estado")" data-margens="@Url.Action("Margens")">
+
+    <!-- ───────────── Barra de comando: dia, gama, play, relógio, escala e situação ───────────── -->
+    <section class="op-comando card mb-3" aria-label="Comando da simulação">
+        <div class="card-body py-2">
+            <div class="d-flex flex-wrap align-items-end gap-3">
+                <div>
+                    <label class="form-label" for="op-data">Dia</label>
+                    <input id="op-data" type="date" class="form-control form-control-sm" value="@data.ToString("yyyy-MM-dd")" />
+                </div>
+                <fieldset class="op-gama">
+                    <legend class="form-label mb-0" title="Isola uma parte do dia: plano, indicadores, cenários e play só consideram os serviços com entrada prevista na gama">Gama horária</legend>
+                    <div class="d-flex align-items-center gap-1">
+                        <label class="visually-hidden" for="op-de">Das</label>
+                        <input id="op-de" type="time" class="form-control form-control-sm" value="@Context.Request.Query["de"]" />
+                        <span class="small">às</span>
+                        <label class="visually-hidden" for="op-ate">Até às</label>
+                        <input id="op-ate" type="time" class="form-control form-control-sm" value="@Context.Request.Query["ate"]" />
+                        <select id="op-gama-pre" class="form-select form-select-sm w-auto" aria-label="Gamas pré-definidas">
+                            <option value="">Pré-definidas…</option>
+                            <option value="|">Dia inteiro</option>
+                            <option value="05:00|09:00">Madrugada/manhã cedo 05–09</option>
+                            <option value="07:00|10:00">Ponta da manhã 07–10</option>
+                            <option value="10:00|14:00">Meio do dia 10–14</option>
+                            <option value="14:00|17:00">Tarde 14–17</option>
+                            <option value="17:00|20:00">Ponta da tarde 17–20</option>
+                            <option value="20:00|">Noite (a partir das 20)</option>
+                        </select>
+                    </div>
+                </fieldset>
+                <fieldset class="op-play">
+                    <legend class="form-label mb-0">Reproduzir</legend>
+                    <div class="d-flex align-items-center gap-1">
+                        <button id="op-play" type="button" class="btn btn-sm btn-success" title="O relógio avança sozinho (na gama horária, ou até à 01:00 do dia seguinte)"><i class="bi bi-play-fill"></i> Play</button>
+                        <button id="op-play-parar" type="button" class="btn btn-sm btn-outline-secondary" title="Parar e voltar ao início" disabled><i class="bi bi-stop-fill"></i></button>
+                        <select id="op-play-vel" class="form-select form-select-sm w-auto" aria-label="Velocidade">
+                            <option value="1000">1 min/s</option>
+                            <option value="200" selected>5 min/s</option>
+                            <option value="67">15 min/s</option>
+                            <option value="17">1 h/s</option>
+                        </select>
+                        <div class="dropdown">
+                            <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" title="Opções do play"><i class="bi bi-sliders"></i></button>
+                            <div class="dropdown-menu p-2 small" style="min-width: 19rem;">
+                                <div class="form-check" title="As viaturas do plano entram à hora prevista, iniciam o serviço seguinte planeado sem sair e saem à hora de saída prevista">
+                                    <input id="op-play-auto" class="form-check-input" type="checkbox" checked />
+                                    <label class="form-check-label" for="op-play-auto">Entradas e saídas automáticas (pelo plano)</label>
+                                </div>
+                                <div class="form-check" title="Cada serviço chega entre 5 min adiantado e 20 min atrasado (aleatório, sempre igual para o mesmo dia)">
+                                    <input id="op-play-atrasos" class="form-check-input" type="checkbox" />
+                                    <label class="form-check-label" for="op-play-atrasos">Atrasos aleatórios (−5 … +20 min)</label>
+                                </div>
+                                <div class="text-body-secondary mt-1">Sem a primeira opção só o relógio anda e as entradas fazem-se à mão.</div>
+                            </div>
+                        </div>
+                    </div>
+                </fieldset>
+                <div class="ms-auto text-end">
+                    <div class="form-label mb-0">Hora simulada</div>
+                    <strong id="op-escala-hora" class="op-relogio-grande font-monospace"></strong>
+                </div>
+            </div>
+
+            <div class="op-escala mt-2" role="group" aria-label="Escala do tempo">
+                <div class="op-escala-pista">
+                    <div id="op-escala-zonas" class="op-escala-zonas" aria-hidden="true"></div>
+                    <div id="op-escala-hist" class="op-escala-hist" aria-hidden="true"></div>
+                    <input id="op-escala" type="range" class="form-range" min="-60" max="1500" step="1" aria-label="Hora simulada (23:00 da véspera a 01:00 do dia seguinte)" />
+                    <div id="op-escala-marcas" class="op-escala-marcas" aria-hidden="true"></div>
+                </div>
+                <div class="op-escala-legenda small text-body-secondary">
+                    Chegadas por 15 min:
+                    <span class="cor porvir"></span> por entrar
+                    <span class="cor feitos"></span> já entraram
+                    <span class="cor outrodia"></span> serviços do dia anterior / seguinte
+                    <span class="cor gama"></span> gama horária
+                    · clique numa barra para saltar para essa hora
+                </div>
+            </div>
+
+            <div id="op-situacao" class="op-situacao mt-2" role="status" aria-live="polite"></div>
+        </div>
+    </section>
+
+    <!-- ───────────── Cais do terminal (estado e contingências) ───────────── -->
+    <section class="card mb-3" aria-labelledby="op-cais-titulo">
+        <div class="card-header py-2 d-flex flex-wrap gap-2 align-items-center">
+            <h2 class="h6 mb-0" id="op-cais-titulo"><i class="bi bi-grid-3x2"></i> Cais do terminal</h2>
+            <span class="small text-body-secondary">Clique num cais para o pôr fora de serviço (ou de volta) à hora simulada.</span>
+            <span class="ms-auto small" id="op-cais-resumo"></span>
+        </div>
+        <div class="card-body p-2">
+            <div id="op-cais" class="op-cais-faixa"></div>
+            <div id="op-contingencia" aria-live="polite"></div>
+        </div>
+    </section>
+
+    <!-- ───────────── Operação: barreira à esquerda; a chegar / no terminal / saídas / acontecimentos à direita ───────────── -->
+    <div id="op-entrada" class="row g-3 mb-3" data-fora="@Url.Action("CaisForaServico")" data-encher="@Url.Action("EncherTerminal")"
+         data-entrada="@Url.Action("RegistarEntrada")" data-confirmar="@Url.Action("ConfirmarEntrada")"
+         data-continuar="@Url.Action("Continuar")" data-saida="@Url.Action("RegistarSaida")" data-reiniciar="@Url.Action("Reiniciar")"
+         data-registo="@Url.Action("Registo")" data-servicos-saida="@Url.Action("ServicosSaida")"
+         data-tarifa-periodo="@AppTIC.Web.Services.TarifarioTic.Periodo15Min.ToString(inv)"
+         data-tarifa-np-base="@AppTIC.Web.Services.TarifarioTic.NaoPlaneadoBase.ToString(inv)">
+        <div class="col-xl-5">
+            <section class="op-portico" aria-labelledby="op-portico-titulo">
+                <div class="cabeca">
+                    <strong id="op-portico-titulo"><i class="bi bi-sign-turn-right"></i> ① Barreira de entrada</strong>
+                    <span class="relogio" id="op-relogio">--:--</span>
+                </div>
+                <div class="corpo">
+                    <form id="op-form" autocomplete="off">
+                        <label class="form-label small mb-0" for="op-matricula">Matrícula lida pela câmara</label>
+                        <div class="input-group">
+                            <input id="op-matricula" class="form-control op-leitura" placeholder="AA00BB" maxlength="15" required />
+                            <button class="btn btn-primary px-4" type="submit"><i class="bi bi-box-arrow-in-right"></i> Entrar</button>
+                        </div>
+                    </form>
+                    <div class="d-flex flex-wrap align-items-end gap-2 mt-2">
+                        <div>
+                            <label class="form-label small mb-0" for="op-hora">Hora <span id="op-hora-dia" class="badge text-bg-warning" hidden></span></label>
+                            <input id="op-hora" type="time" class="form-control form-control-sm" value="08:00" />
+                        </div>
+                        <div class="btn-group btn-group-sm" role="group" aria-label="Avançar o relógio">
+                            <button type="button" class="btn btn-outline-secondary" data-avancar="1" title="+1 min">+1</button>
+                            <button type="button" class="btn btn-outline-secondary" data-avancar="5" title="+5 min">+5</button>
+                            <button type="button" class="btn btn-outline-secondary" data-avancar="15" title="+15 min">+15</button>
+                            <button type="button" class="btn btn-outline-secondary" data-avancar="60" title="+1 h">+1h</button>
+                        </div>
+                        <div class="dropdown ms-auto op-cenarios">
+                            <button class="btn btn-sm btn-outline-primary dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false"><i class="bi bi-lightning-charge"></i> Cenários</button>
+                            <ul class="dropdown-menu dropdown-menu-end">
+                                <li><h6 class="dropdown-header">Chegadas (preenche a hora e a matrícula)</h6></li>
+                                <li><button type="button" class="dropdown-item" data-cenario="atrasado-certa"><i class="bi bi-clock-history"></i> Atrasado, com a matrícula certa</button></li>
+                                <li><button type="button" class="dropdown-item" data-cenario="atrasado-errada"><i class="bi bi-exclamation-triangle"></i> Atrasado, com outra matrícula</button></li>
+                                <li><button type="button" class="dropdown-item" data-cenario="encadeado"><i class="bi bi-arrow-repeat"></i> Termina e inicia outro sem sair (≤ 20 min)</button></li>
+                                <li><button type="button" class="dropdown-item" data-cenario="desconhecida"><i class="bi bi-question-circle"></i> Matrícula desconhecida</button></li>
+                                <li><button type="button" class="dropdown-item" data-cenario="desdobramento"><i class="bi bi-files"></i> Desdobramento (2 viaturas no mesmo serviço)</button></li>
+                                <li><hr class="dropdown-divider" /></li>
+                                <li><h6 class="dropdown-header">Contingências</h6></li>
+                                <li><button type="button" class="dropdown-item text-danger" data-cenario="cais-fora"><i class="bi bi-cone-striped"></i> Cais fora de serviço</button></li>
+                                <li><button type="button" class="dropdown-item text-danger" data-cenario="terminal-cheio"><i class="bi bi-sign-stop"></i> Terminal cheio</button></li>
+                            </ul>
+                        </div>
+                    </div>
+                    <div id="op-cenario-nota" class="small text-body-secondary mt-1" aria-live="polite"></div>
+                    <div id="op-resultado" aria-live="polite"></div>
+                    <div id="op-msg" class="small mt-2" role="status" aria-live="polite"></div>
+                </div>
+            </section>
+        </div>
+
+        <div class="col-xl-7">
+            <ul class="nav nav-tabs op-separadores" role="tablist">
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link active" id="op-tab-chegar" data-bs-toggle="tab" data-bs-target="#op-painel-chegar" type="button" role="tab" aria-controls="op-painel-chegar" aria-selected="true"><i class="bi bi-hourglass-split"></i> A chegar</button>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link" id="op-tab-dentro" data-bs-toggle="tab" data-bs-target="#op-painel-dentro" type="button" role="tab" aria-controls="op-painel-dentro" aria-selected="false">② No terminal <span class="badge text-bg-secondary" id="op-n-dentro">0</span></button>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link" id="op-tab-saidas" data-bs-toggle="tab" data-bs-target="#op-painel-saidas" type="button" role="tab" aria-controls="op-painel-saidas" aria-selected="false">③ Saídas e tarifa <span class="badge text-bg-secondary" id="op-n-saidas">0</span> <strong id="op-total-tarifas" class="small">0,00 €</strong></button>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link" id="op-tab-eventos" data-bs-toggle="tab" data-bs-target="#op-painel-eventos" type="button" role="tab" aria-controls="op-painel-eventos" aria-selected="false"><i class="bi bi-broadcast"></i> Acontecimentos <span class="badge text-bg-secondary" id="op-n-eventos">0</span></button>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link" id="op-tab-publico" data-bs-toggle="tab" data-bs-target="#op-painel-publico" type="button" role="tab" aria-controls="op-painel-publico" aria-selected="false"><i class="bi bi-megaphone"></i> Público</button>
+                </li>
+            </ul>
+            <div class="tab-content op-separadores-corpo">
+                <div class="tab-pane fade show active" id="op-painel-chegar" role="tabpanel" aria-labelledby="op-tab-chegar" tabindex="0">
+                    <div class="small text-body-secondary px-2 pt-2">Serviços por entrar entre 4 h antes e 1 h depois da hora simulada (a vermelho: já deviam ter entrado). Clique numa matrícula para a ler na barreira.</div>
+                    <div class="p-2 op-proximos" id="op-proximos"></div>
+                </div>
+                <div class="tab-pane fade" id="op-painel-dentro" role="tabpanel" aria-labelledby="op-tab-dentro" tabindex="0">
+                    <div class="small text-body-secondary px-2 pt-2">Quem está no terminal à hora simulada: cais, tempo decorrido (a barra fica vermelha depois da saída prevista) e quanto pagaria se saísse agora.</div>
+                    <div class="p-2 op-dentro" id="op-dentro"><p class="small text-body-secondary mb-0">Nenhuma viatura dentro do terminal.</p></div>
+                </div>
+                <div class="tab-pane fade" id="op-painel-saidas" role="tabpanel" aria-labelledby="op-tab-saidas" tabindex="0">
+                    <div class="p-2 pb-0" id="op-ultima-saida" aria-live="polite"></div>
+                    <div class="op-saidas" id="op-saidas"><p class="small text-body-secondary m-2">Ainda nenhuma saída.</p></div>
+                    <div class="small text-body-secondary p-2">
+                        Tarifário (com IVA): planeado @AppTIC.Web.Services.TarifarioTic.Periodo15Min.ToString("0.00", pt) € por 15 min;
+                        não planeado @AppTIC.Web.Services.TarifarioTic.NaoPlaneadoBase.ToString("0.00", pt) € os primeiros 15 min
+                        + @AppTIC.Web.Services.TarifarioTic.Periodo15Min.ToString("0.00", pt) € por cada 15 min seguintes.
+                    </div>
+                </div>
+                <div class="tab-pane fade" id="op-painel-eventos" role="tabpanel" aria-labelledby="op-tab-eventos" tabindex="0">
+                    <section id="op-play-painel" hidden aria-labelledby="op-play-titulo">
+                        <div class="d-flex align-items-center gap-2 px-2 pt-2">
+                            <h2 class="visually-hidden" id="op-play-titulo">Acontecimentos do play</h2>
+                            <div class="progress flex-grow-1" style="height:.4rem" role="progressbar" aria-label="Progresso do play"><div id="op-play-prog" class="progress-bar bg-success" style="width:0%"></div></div>
+                            <span id="op-play-contagem" class="small text-body-secondary"></span>
+                        </div>
+                        <ol id="op-play-feed" class="op-play-feed list-unstyled small mb-0" aria-live="polite"></ol>
+                    </section>
+                    <p class="small text-body-secondary m-2 op-play-vazio">Aqui fica, hora a hora, o que acontece na simulação (à mão ou com o Play): entradas e cais, serviços de saída, reatribuições, esperas, contingências, saídas com a tarifa e o que se mostra ao público.</p>
+                </div>
+                <div class="tab-pane fade" id="op-painel-publico" role="tabpanel" aria-labelledby="op-tab-publico" tabindex="0">
+                    <div class="d-flex flex-wrap align-items-center gap-2 px-2 pt-2 small text-body-secondary">
+                        <span>O que os passageiros veem nos ecrãs à hora simulada: partidas com o cais (o real, se o autocarro já está no terminal) e chegadas.</span>
+                        <a id="op-publico-abrir" class="btn btn-sm btn-outline-dark ms-auto" asp-action="Publico" title="Abre o quadro numa janela à parte (para um segundo ecrã); acompanha a simulação"><i class="bi bi-display"></i> Abrir em ecrã inteiro</a>
+                    </div>
+                    <div id="op-publico-coerencia" class="op-coerencia small mx-2 mt-2" role="status" aria-live="polite"></div>
+                    <div id="op-publico" class="op-publico op-publico-compacto op-publico-validacao p-2"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ───────────── Plano de viaturas do dia ───────────── -->
+    <section id="op-plano" class="card" aria-labelledby="op-plano-titulo"
+             data-adicionar="@Url.Action("PlanoAdicionar")" data-remover="@Url.Action("PlanoRemover")"
+             data-gerar="@Url.Action("PlanoGerar")" data-limpar="@Url.Action("PlanoLimpar")" data-recalcular="@Url.Action("RecalcularCais")"
+             data-envio="@Url.Action("EnvioD1")" data-d1="@Url.Action("Index", "MatriculasD1")">
+        <div class="card-header py-2 d-flex flex-wrap align-items-baseline gap-2">
+            <h2 class="h6 mb-0" id="op-plano-titulo"><i class="bi bi-card-checklist"></i> Plano de viaturas do dia</h2>
+            <span class="small text-body-secondary">o planeado (matrículas dos operadores, cais, permanência e cobrança) e, ao lado, o que aconteceu na operação</span>
+        </div>
+        <div class="card-body pb-0">
+            <div class="op-toolbar">
+                <div>
+                    <label class="form-label" for="op-operador">Operador</label>
+                    <select id="op-operador" class="form-select form-select-sm"><option value="">Todos</option></select>
+                </div>
+                <div>
+                    <label class="form-label" for="op-filtro">Procurar</label>
+                    <input id="op-filtro" type="search" class="form-control form-control-sm" placeholder="viagem, origem, matrícula…" />
+                </div>
+                <div class="form-check mb-1">
+                    <input id="op-perto" class="form-check-input" type="checkbox" checked />
+                    <label class="form-check-label small" for="op-perto" title="Serviços com entrada prevista entre 1 h antes e 2 h depois da hora simulada, e os que estão no terminal. Desligue para ver o dia (ou a gama) todo">Só perto da hora simulada</label>
+                </div>
+                <div class="form-check mb-1">
+                    <input id="op-sem" class="form-check-input" type="checkbox" />
+                    <label class="form-check-label small" for="op-sem">Só sem matrícula</label>
+                </div>
+                <div class="btn-group btn-group-sm ms-auto" role="group" aria-label="Vista">
+                    <input type="radio" class="btn-check" name="op-vista" id="op-vista-servicos" value="servicos" checked />
+                    <label class="btn btn-outline-secondary" for="op-vista-servicos"><i class="bi bi-list-ul"></i> Por serviço</label>
+                    <input type="radio" class="btn-check" name="op-vista" id="op-vista-viaturas" value="viaturas" />
+                    <label class="btn btn-outline-secondary" for="op-vista-viaturas"><i class="bi bi-bus-front"></i> Por viatura</label>
+                </div>
+                <div class="dropdown">
+                    <button class="btn btn-sm btn-outline-primary dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false"><i class="bi bi-gear"></i> Plano</button>
+                    <ul class="dropdown-menu dropdown-menu-end">
+                        <li><button id="op-gerar" class="dropdown-item" type="button" title="Atribui viaturas da frota autorizada aos serviços sem matrícula, como se os operadores as tivessem enviado na véspera"><i class="bi bi-magic"></i> Simular matrículas dos operadores (D-1)</button></li>
+                        <li><button id="op-gerar-tudo" class="dropdown-item" type="button"><i class="bi bi-arrow-repeat"></i> Gerar de novo (substitui as matrículas)</button></li>
+                        <li><button id="op-recalcular" class="dropdown-item" type="button" title="Recalcula os cais dos serviços por vir a partir da hora simulada, com o terminal como está"><i class="bi bi-signpost-split"></i> Recalcular cais agora</button></li>
+                        <li><hr class="dropdown-divider" /></li>
+                        <li><button id="op-limpar" class="dropdown-item text-danger" type="button"><i class="bi bi-trash"></i> Limpar as matrículas do dia</button></li>
+                    </ul>
+                </div>
+            </div>
+
+            <div id="op-resumo" class="op-resumo"></div>
+            <details class="small mb-2">
+                <summary class="text-body-secondary">Mais indicadores e envio das matrículas pelos operadores</summary>
+                <div id="op-resumo-mais" class="op-resumo mt-2"></div>
+                <div id="op-envio" class="op-envio mb-2">
+                    <div><i class="bi bi-send-check"></i> Matrículas enviadas pelos operadores (D-1): <span id="op-envio-resumo">…</span>
+                        · <a asp-controller="MatriculasD1" asp-action="Index" id="op-envio-link">abrir a página dos operadores</a></div>
+                    <div id="op-envio-tabela" class="mt-1"></div>
+                </div>
+            </details>
+            <div id="op-msg-plano" class="small mb-1" role="status" aria-live="polite">A carregar…</div>
+            <div id="op-lista-info" class="small text-body-secondary mb-2"></div>
+        </div>
+
+        <div id="op-lista-servicos" class="table-responsive op-plano-lista">
+            <table class="table table-sm table-hover op-tabela mb-0">
+                <thead class="table-light sticky-top">
+                    <tr>
+                        <th scope="colgroup" colspan="5" class="op-grupo-col">Planeado</th>
+                        <th scope="colgroup" colspan="4" class="op-grupo-col real">Operação (o que aconteceu)</th>
+                        <th scope="col" rowspan="2" class="align-bottom">Estado</th>
+                    </tr>
+                    <tr>
+                        <th scope="col" title="Entrada prevista no terminal (chegada / partida)">Hora</th>
+                        <th scope="col">Serviço</th>
+                        <th scope="col" class="text-end" title="Permanência planeada no terminal (entrada prevista → saída prevista) e a cobrança correspondente, pelo tarifário de serviço planeado (num desdobramento, por viatura × viaturas)">Permanência · cobrança</th>
+                        <th scope="col" title="Cais do plano em vigor (riscado: o do plano inicial, se foi recalculado)">Cais</th>
+                        <th scope="col" title="Matrículas indicadas pelo operador na véspera">Matrículas (operador)</th>
+                        <th scope="col" class="real">Matrícula real</th>
+                        <th scope="col" class="real">Entrada → saída</th>
+                        <th scope="col" class="real">Cais real</th>
+                        <th scope="col" class="real text-end" title="Tarifa (com IVA); em curso: o que pagaria se saísse à hora simulada">A cobrar</th>
+                    </tr>
+                </thead>
+                <tbody id="op-corpo"></tbody>
+            </table>
+        </div>
+        <div id="op-lista-viaturas" class="op-plano-lista" hidden>
+            <table class="table table-sm op-tabela mb-0">
+                <thead class="table-light sticky-top"><tr><th scope="col">Matrícula</th><th scope="col">Operador</th><th scope="col">Serviços</th><th scope="col">Sequência no TIC</th></tr></thead>
+                <tbody id="op-corpo-viaturas"></tbody>
+            </table>
+        </div>
+    </section>
+</div>
+
+<div class="modal fade" id="op-modal" tabindex="-1" aria-labelledby="op-modal-titulo" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header py-2">
+                <h2 class="modal-title h6" id="op-modal-titulo"></h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body small" id="op-modal-corpo"></div>
+            <div class="modal-footer py-2">
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="btn btn-sm btn-danger" id="op-modal-ok">Confirmar</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script src="~/js/operacao-comum.js" asp-append-version="true"></script>
+    <script src="~/js/operacao-plano.js" asp-append-version="true"></script>
+    <script src="~/js/operacao-entrada.js" asp-append-version="true"></script>
+    <script src="~/js/operacao-play.js" asp-append-version="true"></script>
+    <script src="~/js/operacao-escala.js" asp-append-version="true"></script>
+    <script src="~/js/operacao-publico.js" asp-append-version="true"></script>
+}

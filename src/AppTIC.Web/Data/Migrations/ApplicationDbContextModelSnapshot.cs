@@ -516,6 +516,160 @@ namespace AppTIC.Web.Data.Migrations
                     b.ToTable("declaracao_versoes", (string)null);
                 });
 
+            modelBuilder.Entity("AppTIC.Web.Models.Domain.EstadiaServico", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int?>("AtrasoMinutos")
+                        .HasColumnType("integer")
+                        .HasColumnName("atraso_minutos");
+
+                    b.Property<int?>("AtrasoPartidaMinutos")
+                        .HasColumnType("integer")
+                        .HasColumnName("atraso_partida_minutos");
+
+                    b.Property<int?>("CirculacaoId")
+                        .HasColumnType("integer")
+                        .HasColumnName("circulacao_id");
+
+                    b.Property<DateOnly>("Data")
+                        .HasColumnType("date")
+                        .HasColumnName("data");
+
+                    b.Property<int>("EstadiaId")
+                        .HasColumnType("integer")
+                        .HasColumnName("estadia_id");
+
+                    b.Property<int?>("HoraPrevistaMinutos")
+                        .HasColumnType("integer")
+                        .HasColumnName("hora_prevista_minutos");
+
+                    b.Property<string>("MatriculaPlaneada")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("matricula_planeada");
+
+                    b.Property<string>("MatriculaReal")
+                        .IsRequired()
+                        .HasMaxLength(15)
+                        .HasColumnType("character varying(15)")
+                        .HasColumnName("matricula_real");
+
+                    b.Property<string>("Modo")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("modo");
+
+                    b.Property<int>("Ordem")
+                        .HasColumnType("integer")
+                        .HasColumnName("ordem");
+
+                    b.HasKey("Id")
+                        .HasName("pk_estadia_servicos");
+
+                    b.HasIndex("CirculacaoId")
+                        .HasDatabaseName("ix_estadia_servicos_circulacao_id");
+
+                    b.HasIndex("EstadiaId")
+                        .HasDatabaseName("ix_estadia_servicos_estadia_id");
+
+                    b.HasIndex("Data", "CirculacaoId")
+                        .HasDatabaseName("ix_estadia_servicos_data_circulacao_id");
+
+                    b.ToTable("estadia_servicos", (string)null);
+                });
+
+            modelBuilder.Entity("AppTIC.Web.Models.Domain.EstadiaTerminal", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int?>("Cais")
+                        .HasColumnType("integer")
+                        .HasColumnName("cais");
+
+                    b.Property<int?>("CaisPlaneado")
+                        .HasColumnType("integer")
+                        .HasColumnName("cais_planeado");
+
+                    b.Property<bool>("CaisReatribuido")
+                        .HasColumnType("boolean")
+                        .HasColumnName("cais_reatribuido");
+
+                    b.Property<string>("CategoriaTarifa")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("categoria_tarifa");
+
+                    b.Property<DateOnly>("Data")
+                        .HasColumnType("date")
+                        .HasColumnName("data");
+
+                    b.Property<int>("EntradaMinutos")
+                        .HasColumnType("integer")
+                        .HasColumnName("entrada_minutos");
+
+                    b.Property<string>("Matricula")
+                        .IsRequired()
+                        .HasMaxLength(15)
+                        .HasColumnType("character varying(15)")
+                        .HasColumnName("matricula");
+
+                    b.Property<bool?>("MatriculaAutorizada")
+                        .HasColumnType("boolean")
+                        .HasColumnName("matricula_autorizada");
+
+                    b.Property<string>("Observacoes")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("observacoes");
+
+                    b.Property<string>("OperadorFrota")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("operador_frota");
+
+                    b.Property<DateTime>("RegistadoEm")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("registado_em");
+
+                    b.Property<string>("RegistadoPor")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .HasColumnName("registado_por");
+
+                    b.Property<int?>("SaidaMinutos")
+                        .HasColumnType("integer")
+                        .HasColumnName("saida_minutos");
+
+                    b.Property<int>("SaidaPrevistaMinutos")
+                        .HasColumnType("integer")
+                        .HasColumnName("saida_prevista_minutos");
+
+                    b.Property<decimal?>("Tarifa")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("numeric(10,2)")
+                        .HasColumnName("tarifa");
+
+                    b.HasKey("Id")
+                        .HasName("pk_estadias_terminal");
+
+                    b.HasIndex("Data", "Matricula")
+                        .HasDatabaseName("ix_estadias_terminal_data_matricula");
+
+                    b.ToTable("estadias_terminal", (string)null);
+                });
+
             modelBuilder.Entity("AppTIC.Web.Models.Domain.GtfsFeed", b =>
                 {
                     b.Property<int>("Id")
@@ -1185,6 +1339,54 @@ namespace AppTIC.Web.Data.Migrations
                     b.ToTable("planos_operacao", (string)null);
                 });
 
+            modelBuilder.Entity("AppTIC.Web.Models.Domain.PlanoViatura", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("CirculacaoId")
+                        .HasColumnType("integer")
+                        .HasColumnName("circulacao_id");
+
+                    b.Property<DateTime>("CriadoEm")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("criado_em");
+
+                    b.Property<string>("CriadoPor")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .HasColumnName("criado_por");
+
+                    b.Property<DateOnly>("Data")
+                        .HasColumnType("date")
+                        .HasColumnName("data");
+
+                    b.Property<string>("Matricula")
+                        .IsRequired()
+                        .HasMaxLength(15)
+                        .HasColumnType("character varying(15)")
+                        .HasColumnName("matricula");
+
+                    b.HasKey("Id")
+                        .HasName("pk_plano_viaturas");
+
+                    b.HasIndex("CirculacaoId")
+                        .HasDatabaseName("ix_plano_viaturas_circulacao_id");
+
+                    b.HasIndex("Data", "Matricula")
+                        .HasDatabaseName("ix_plano_viaturas_data_matricula");
+
+                    b.HasIndex("Data", "CirculacaoId", "Matricula")
+                        .IsUnique()
+                        .HasDatabaseName("ix_plano_viaturas_data_circulacao_id_matricula");
+
+                    b.ToTable("plano_viaturas", (string)null);
+                });
+
             modelBuilder.Entity("AppTIC.Web.Models.Domain.RegistoAtividade", b =>
                 {
                     b.Property<long>("Id")
@@ -1250,6 +1452,45 @@ namespace AppTIC.Web.Data.Migrations
                         .HasDatabaseName("ix_registos_owner_id_data");
 
                     b.ToTable("registos", (string)null);
+                });
+
+            modelBuilder.Entity("AppTIC.Web.Models.Domain.Viatura", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("Autorizada")
+                        .HasColumnType("boolean")
+                        .HasColumnName("autorizada");
+
+                    b.Property<DateTime>("CriadoEm")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("criado_em");
+
+                    b.Property<string>("Matricula")
+                        .IsRequired()
+                        .HasMaxLength(15)
+                        .HasColumnType("character varying(15)")
+                        .HasColumnName("matricula");
+
+                    b.Property<string>("OperadorNome")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("operador_nome");
+
+                    b.HasKey("Id")
+                        .HasName("pk_viaturas");
+
+                    b.HasIndex("Matricula", "OperadorNome")
+                        .IsUnique()
+                        .HasDatabaseName("ix_viaturas_matricula_operador_nome");
+
+                    b.ToTable("viaturas", (string)null);
                 });
 
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRole", b =>
@@ -1572,6 +1813,26 @@ namespace AppTIC.Web.Data.Migrations
                     b.Navigation("Declaracao");
                 });
 
+            modelBuilder.Entity("AppTIC.Web.Models.Domain.EstadiaServico", b =>
+                {
+                    b.HasOne("AppTIC.Web.Models.Domain.Circulacao", "Circulacao")
+                        .WithMany()
+                        .HasForeignKey("CirculacaoId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("fk_estadia_servicos_circulacoes_circulacao_id");
+
+                    b.HasOne("AppTIC.Web.Models.Domain.EstadiaTerminal", "Estadia")
+                        .WithMany("Servicos")
+                        .HasForeignKey("EstadiaId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_estadia_servicos_estadias_terminal_estadia_id");
+
+                    b.Navigation("Circulacao");
+
+                    b.Navigation("Estadia");
+                });
+
             modelBuilder.Entity("AppTIC.Web.Models.Domain.GtfsFeed", b =>
                 {
                     b.HasOne("AppTIC.Web.Models.Domain.Operador", "Operador")
@@ -1750,6 +2011,18 @@ namespace AppTIC.Web.Data.Migrations
                     b.Navigation("Operador");
                 });
 
+            modelBuilder.Entity("AppTIC.Web.Models.Domain.PlanoViatura", b =>
+                {
+                    b.HasOne("AppTIC.Web.Models.Domain.Circulacao", "Circulacao")
+                        .WithMany()
+                        .HasForeignKey("CirculacaoId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_plano_viaturas_circulacoes_circulacao_id");
+
+                    b.Navigation("Circulacao");
+                });
+
             modelBuilder.Entity("AppTIC.Web.Models.Domain.RegistoAtividade", b =>
                 {
                     b.HasOne("AppTIC.Web.Models.Domain.GtfsFeed", "GtfsFeed")
@@ -1845,6 +2118,11 @@ namespace AppTIC.Web.Data.Migrations
                     b.Navigation("Renovacao");
 
                     b.Navigation("Versoes");
+                });
+
+            modelBuilder.Entity("AppTIC.Web.Models.Domain.EstadiaTerminal", b =>
+                {
+                    b.Navigation("Servicos");
                 });
 
             modelBuilder.Entity("AppTIC.Web.Models.Domain.GtfsFeed", b =>

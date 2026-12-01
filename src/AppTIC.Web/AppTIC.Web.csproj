@@ -9,7 +9,7 @@
   <ItemGroup>
     <PackageReference Include="CsvHelper" Version="33.1.0" />
     <PackageReference Include="EFCore.NamingConventions" Version="10.0.1" />
-    <PackageReference Include="Google.OrTools" Version="9.12.4544" />
+    <PackageReference Include="Google.OrTools" Version="10.0.0-rc.1" />
     <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.11" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.11">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
@@ -22,6 +22,11 @@
   <ItemGroup>
     <!-- A configuração de desenvolvimento (BD local) não vai para o servidor. -->
     <Content Update="appsettings.Development.json" CopyToPublishDirectory="Never" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Lista de referência da frota do TIC (operador, matrícula, autorizada) para a simulação de operação. -->
+    <EmbeddedResource Include="Data\Seed\frota-tic.tsv" LogicalName="AppTIC.Web.frota-tic.tsv" />
   </ItemGroup>
 
 </Project>

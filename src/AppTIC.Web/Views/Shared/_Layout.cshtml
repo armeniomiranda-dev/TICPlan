@@ -54,7 +54,7 @@
                                 </li>
                             }
                             @{
-                                var menuPlaneamento = new[] { "Paragens", "Circulacoes", "Calendario", "Pedidos", "Declaracoes", "NumeracaoIdTic" }.Any(c => Active(c) != "");
+                                var menuPlaneamento = new[] { "Paragens", "Circulacoes", "Calendario", "Pedidos", "MatriculasD1", "Declaracoes", "NumeracaoIdTic" }.Any(c => Active(c) != "");
                                 var menuDados = new[] { "Exportacao", "GtfsFeeds", "Importacoes", "PlanosOperacao" }.Any(c => Active(c) != "");
                             }
                             <li class="nav-item dropdown">
@@ -62,9 +62,10 @@
                                 <ul class="dropdown-menu">
                                     <li><a class="dropdown-item @Active("Paragens")" asp-controller="Paragens" asp-action="Index"><i class="bi bi-geo-alt"></i> Paragens</a></li>
                                     <li><a class="dropdown-item @Active("Circulacoes")" asp-controller="Circulacoes" asp-action="Index"><i class="bi bi-bus-front"></i> Circulações</a></li>
-                                    <li><a class="dropdown-item" asp-controller="Circulacoes" asp-action="Rotacoes"><i class="bi bi-arrow-repeat"></i> Desdobramentos no TIC</a></li>
+                                    <li><a class="dropdown-item" asp-controller="Circulacoes" asp-action="Rotacoes"><i class="bi bi-arrow-repeat"></i> Interlining</a></li>
                                     <li><a class="dropdown-item @Active("Calendario")" asp-controller="Calendario" asp-action="Index"><i class="bi bi-calendar3"></i> Calendário</a></li>
                                     <li><a class="dropdown-item @Active("Pedidos")" asp-controller="Pedidos" asp-action="Index"><i class="bi bi-pencil-square"></i> Pedidos</a></li>
+                                    <li><a class="dropdown-item @Active("MatriculasD1")" asp-controller="MatriculasD1" asp-action="Index"><i class="bi bi-truck-front"></i> Matrículas do dia seguinte</a></li>
                                     <li><hr class="dropdown-divider" /></li>
                                     <li><a class="dropdown-item @Active("Declaracoes")" asp-controller="Declaracoes" asp-action="Index"><i class="bi bi-file-earmark-text"></i> Declarações (DCP)</a></li>
                                     @if (isAdmin)
@@ -76,12 +77,17 @@
                             <li class="nav-item"><a class="nav-link @Active("TempoReal")" asp-controller="TempoReal" asp-action="Index"><i class="bi bi-broadcast"></i> Tempo real</a></li>
                             @if (isAdmin)
                             {
-                                var menuTerminal = new[] { "Simulacao", "CaisTerminal" }.Any(c => Active(c) != "");
+                                var menuTerminal = new[] { "Simulacao", "CaisTerminal", "Operacao" }.Any(c => Active(c) != "");
                                 <li class="nav-item dropdown">
                                     <a class="nav-link dropdown-toggle text-nowrap @(menuTerminal ? "active" : "")" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false"><i class="bi bi-play-circle"></i> Simulação</a>
                                     <ul class="dropdown-menu">
                                         <li><a class="dropdown-item @Active("Simulacao")" asp-controller="Simulacao" asp-action="Index"><i class="bi bi-play-circle"></i> Simulação do terminal</a></li>
                                         <li><a class="dropdown-item @Active("CaisTerminal")" asp-controller="CaisTerminal" asp-action="Index"><i class="bi bi-p-square"></i> Cais do terminal</a></li>
+                                        <li><hr class="dropdown-divider" /></li>
+                                        <li><h6 class="dropdown-header">Simulação de operação</h6></li>
+                                        <li><a class="dropdown-item" asp-controller="Operacao" asp-action="Plano"><i class="bi bi-upc-scan"></i> Simular operação (plano e entradas)</a></li>
+                                        <li><a class="dropdown-item" asp-controller="Operacao" asp-action="Registo"><i class="bi bi-journal-check"></i> Registo de operação</a></li>
+                                        <li><a class="dropdown-item" asp-controller="Operacao" asp-action="Frota"><i class="bi bi-truck-front"></i> Frota (matrículas)</a></li>
                                     </ul>
                                 </li>
                             }

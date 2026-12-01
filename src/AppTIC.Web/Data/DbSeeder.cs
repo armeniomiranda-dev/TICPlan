@@ -17,6 +17,13 @@ public static class DbSeeder
         if (config.GetValue("Database:MigrateOnStartup", true))
             await sp.GetRequiredService<ApplicationDbContext>().Database.MigrateAsync();
 
+        // Frota de referência do TIC (simulação de operação): só quando ainda não há nenhuma viatura.
+        if (!await sp.GetRequiredService<ApplicationDbContext>().Viaturas.AnyAsync())
+        {
+            var (novas, _, _) = await sp.GetRequiredService<OperacaoService>().ImportarFrotaAsync(OperacaoService.FrotaReferencia(), false);
+            logger.LogInformation("Frota de referência carregada: {Novas} viaturas.", novas);
+        }
+
         var roleManager = sp.GetRequiredService<RoleManager<IdentityRole>>();
         foreach (var role in Roles.Todos)
             if (!await roleManager.RoleExistsAsync(role))

@@ -1,0 +1,97 @@
+@using System.Globalization
+@using AppTIC.Web.Controllers
+@model List<AppTIC.Web.Services.EstadiaDto>
+@{
+    ViewData["Title"] = "Registo de operação";
+    var data = (DateOnly)ViewBag.Data;
+    var pt = CultureInfo.GetCultureInfo("pt-PT");
+    var servicos = Model.SelectMany(e => e.Servicos).ToList();
+    var comPlaneada = servicos.Where(s => s.MatriculaPlaneada is not null).ToList();
+    var coincide = comPlaneada.Count(s => s.Coincide);
+    var atrasos = servicos.Where(s => s.Atraso is not null).Select(s => s.Atraso!.Value).ToList();
+    string H(int m) => OperacaoController.Hora(m);
+    string Modo(string m) => m switch { "Automatica" => "Automática", "Manual" => "Escolha manual", "Continuacao" => "Continuação", "NaoPlaneado" => "Não planeado", _ => m };
+}
+@section Head {
+    <link rel="stylesheet" href="~/css/operacao.css" asp-append-version="true" />
+}
+
+<div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+    <div>
+        <h1 class="h3 mb-1"><i class="bi bi-journal-check"></i> Registo de operação</h1>
+        <p class="text-body-secondary small mb-0">Cada linha é um serviço feito numa passagem pelo terminal: a matrícula que o operador planeou e a que realmente usou, o cais, os atrasos e a tarifa (tarifário do TIC, com IVA).</p>
+    </div>
+    <form method="get" class="d-flex gap-2 align-items-end">
+        <div>
+            <label class="form-label small mb-0" for="data">Dia</label>
+            <input id="data" name="data" type="date" class="form-control form-control-sm" value="@data.ToString("yyyy-MM-dd")" onchange="this.form.submit()" />
+        </div>
+        <a class="btn btn-sm btn-outline-secondary" asp-action="RegistoCsv" asp-route-data="@data.ToString("yyyy-MM-dd")"><i class="bi bi-filetype-csv"></i> CSV</a>
+        <a class="btn btn-sm btn-primary" asp-action="Plano" asp-route-data="@data.ToString("yyyy-MM-dd")"><i class="bi bi-upc-scan"></i> Simulação</a>
+    </form>
+</div>
+
+<div class="op-resumo">
+    <div class="kpi"><strong>@Model.Count</strong><span>passagens pelo terminal</span></div>
+    <div class="kpi"><strong>@servicos.Count(s => s.CirculacaoId is not null)</strong><span>serviços identificados</span></div>
+    <div class="kpi"><strong>@(comPlaneada.Count == 0 ? "—" : (100.0 * coincide / comPlaneada.Count).ToString("0", pt) + " %")</strong><span>matrícula real = planeada</span></div>
+    <div class="kpi"><strong>@servicos.Count(s => s.Modo == "Manual")</strong><span>escolhidos à mão (matrícula errada)</span></div>
+    <div class="kpi"><strong>@servicos.Count(s => s.Modo == "Continuacao")</strong><span>continuações sem sair</span></div>
+    <div class="kpi"><strong>@Model.Count(e => e.Reatribuido)</strong><span>cais reatribuídos</span></div>
+    <div class="kpi"><strong>@(atrasos.Count == 0 ? "—" : atrasos.Average().ToString("0.0", pt) + " min")</strong><span>atraso médio à entrada</span></div>
+    <div class="kpi"><strong>@Model.Sum(e => e.Tarifa ?? 0).ToString("0.00", pt) €</strong><span>faturado (saídas registadas)</span></div>
+</div>
+
+@if (Model.Count == 0)
+{
+    <p class="text-body-secondary">Sem entradas registadas neste dia. Use a <a asp-action="Plano" asp-route-data="@data.ToString("yyyy-MM-dd")">simulação de operação</a>.</p>
+}
+else
+{
+    <div class="table-responsive">
+        <table class="table table-sm table-hover op-tabela">
+            <thead class="table-light">
+                <tr>
+                    <th scope="col">Entrada</th><th scope="col">Saída</th><th scope="col">Matrícula real</th><th scope="col">Serviço</th><th scope="col">Tipo</th>
+                    <th scope="col">Identificação</th><th scope="col">Matrícula planeada</th><th scope="col">Atraso entrada</th><th scope="col">Atraso partida</th>
+                    <th scope="col">Cais plan. → atrib.</th><th scope="col">Tarifa</th><th scope="col">Observações</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var e in Model)
+                {
+                    for (var i = 0; i < e.Servicos.Count; i++)
+                    {
+                        var s = e.Servicos[i];
+                        <tr class="@(i > 0 ? "table-light" : "")">
+                            @if (i == 0)
+                            {
+                                <td rowspan="@e.Servicos.Count"><strong>@H(e.Entrada)</strong></td>
+                                <td rowspan="@e.Servicos.Count">@(e.Saida is { } sa ? H(sa) : "no terminal")</td>
+                                <td rowspan="@e.Servicos.Count">
+                                    <span class="chapa @(e.Autorizada == false ? "nao-autorizada" : "")">@e.Matricula</span>
+                                    <div class="small text-body-secondary">@(e.OperadorFrota ?? "fora da frota")@(e.Autorizada == false ? " · não autorizada" : "")</div>
+                                </td>
+                            }
+                            <td>@(s.ViagemId ?? "—")<div class="small text-body-secondary">@s.Operador @(s.Destino is null ? "" : "→ " + s.Destino)</div></td>
+                            <td>@if (s.Tipo is not null) { <span class="op-tipo @s.Tipo">@(s.Tipo == "Termina" ? "termina no TIC" : s.Tipo == "Inicia" ? "inicia no TIC" : "passagem")</span> }</td>
+                            <td>@Modo(s.Modo)</td>
+                            <td>
+                                @if (s.MatriculaPlaneada is null) { <em class="text-body-secondary">nenhuma</em> }
+                                else { <span class="@(s.Coincide ? "op-coincide" : "op-nao-coincide")">@s.MatriculaPlaneada @(s.Coincide ? "✓" : "✗")</span> }
+                            </td>
+                            <td>@(s.Atraso is { } a ? (a > 0 ? "+" : "") + a + " min" : "—")</td>
+                            <td>@(s.AtrasoPartida is { } ap ? (ap > 0 ? "+" : "") + ap + " min" : "—")</td>
+                            @if (i == 0)
+                            {
+                                <td rowspan="@e.Servicos.Count">@(e.CaisPlaneadoNome ?? "—") → <strong class="@(e.Reatribuido ? "text-warning-emphasis" : "")">@(e.CaisNome ?? "sem cais")</strong></td>
+                                <td rowspan="@e.Servicos.Count">@(e.Tarifa is { } t ? t.ToString("0.00", pt) + " €" : "—")<div class="small text-body-secondary">@e.CategoriaTarifa</div></td>
+                                <td rowspan="@e.Servicos.Count" class="small">@e.Observacoes</td>
+                            }
+                        </tr>
+                    }
+                }
+            </tbody>
+        </table>
+    </div>
+}

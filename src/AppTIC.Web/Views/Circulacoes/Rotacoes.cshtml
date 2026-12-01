@@ -1,13 +1,13 @@
 @model AnaliseRotacoes
 @{
-    ViewData["Title"] = "Desdobramentos no TIC";
+    ViewData["Title"] = "Interlining";
     var operadores = (List<LookupItem>)ViewBag.Operadores;
     var operadorId = (int?)ViewBag.OperadorId;
     var medio = Model.TotalRotacoes > 0 ? Model.Operadores.Sum(o => o.IntervaloMedio * o.Rotacoes) / Model.TotalRotacoes : 0;
     var naoPrevistos = Model.Operadores.Sum(o => o.MinutosNaoPrevistos);
 }
 <div class="page-header">
-    <h1>Desdobramentos no TIC</h1>
+    <h1>Interlining</h1>
     <a class="btn btn-outline-secondary" asp-action="Index"><i class="bi bi-arrow-left"></i> Circulações</a>
 </div>
 

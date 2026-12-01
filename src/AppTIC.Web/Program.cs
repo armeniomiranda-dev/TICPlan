@@ -77,6 +77,8 @@ builder.Services.AddScoped<ExportacaoPlaneamento>();
 builder.Services.AddScoped<OcupacaoTerminal>();
 builder.Services.AddScoped<RotacoesTerminal>();
 builder.Services.AddScoped<SimulacaoService>();
+builder.Services.AddScoped<OperacaoService>();
+builder.Services.AddScoped<MatriculasD1Service>();
 builder.Services.AddScoped<EncaixeService>();
 builder.Services.AddSingleton<ITerminalConfigProvider, TerminalConfigProvider>();
 builder.Services.AddSingleton<ICaisService, CaisService>();

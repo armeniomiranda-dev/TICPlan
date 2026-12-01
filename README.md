@@ -134,3 +134,23 @@ circulações do lote com calendário, percurso e pedidos; paragens e operadores
   ID de viagem: igual ao `trip_id` ou a uma das suas partes sem pontuação (`008-01` ↔ `101750:00801:63:0`).
   A importação do GTFS usa o `trip_id` como ID de viagem e a do Excel o `viagem_id`: importar os dois para o mesmo
   operador cria circulações em duplicado (a página avisa e indica o lote GTFS a eliminar).
+
+## Simulação de operação (Simulação › Simulação de operação, só Admin)
+
+Simula a operação real de um dia com matrículas, como o STCP_ANALYZER faz em pós-processamento com os dados reais.
+
+- **Frota** (`viaturas`): matrícula, operador (nome da lista do TIC) e se está autorizada. No primeiro arranque carrega a
+  lista de referência `Data/Seed/frota-tic.tsv`; na página pode colar-se outra lista (Operador ⇥ Matrícula ⇥ SIM/NÃO).
+  O nome liga-se aos operadores da aplicação pela designação/abreviatura (`REDE EXPRESSOS` ↔ RNE e o grupo REDE EXPRESSOS).
+- **Plano de viaturas do dia** (`plano_viaturas`): matrícula(s) que o operador diz que vai usar em cada serviço
+  (circulação nesse dia). Uma viatura pode fazer vários serviços e um serviço pode ter várias viaturas. "Gerar plano"
+  atribui viaturas da frota autorizada por ordem cronológica, encadeando quem termina no TIC com o serviço seguinte do
+  mesmo operador; sem frota usa matrículas fictícias (`ROD08001`).
+- **Entrada no terminal**: lê a matrícula à hora simulada. Planeada para um serviço por realizar (até 4 h de atraso,
+  1,5 h de avanço) → entra automaticamente; o cais do plano do dia (Algoritmo de Otimização, por região) mantém-se se
+  estiver livre, senão é reatribuído. Matrícula errada ou desconhecida → lista dos serviços possíveis (os do operador da
+  frota primeiro) ou "não planeado". Se o serviço termina no TIC e o mesmo operador tem partidas nos 20 min seguintes,
+  pergunta "Vai iniciar outro serviço sem sair do terminal?" e mostra-as.
+- **Registo** (`estadias_terminal`, `estadia_servicos`): por passagem, matrícula real; por serviço, matrícula planeada,
+  modo de identificação, atrasos à entrada e à partida; cais planeado/atribuído e tarifa à saída (tarifário do TIC com
+  IVA: planeado 4,92 € por 15 min; não planeado 55 € + 4,92 € por 15 min adicionais). Exportável em CSV.
