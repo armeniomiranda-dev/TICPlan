@@ -604,12 +604,17 @@ public class OperacaoService(ApplicationDbContext db, IConfiguration config, ICa
             while (lista.Count <= k) lista.Add(0);
             var antes = k < atual.Count ? atual[k] : 0;
 
+            // Outra viatura do serviço já está no terminal: a que falta passa para o cais ao lado dela, se estiver livre.
+            var aoLado = caisDentro.TryGetValue(s.CirculacaoId, out var irmao) && !(antes > 0 && Livre(antes, i, f) && LadoALado(antes, irmao, cfg))
+                ? cfg.Operacionais.FirstOrDefault(c => c != irmao && Livre(c, i, f) && LadoALado(c, irmao, cfg) && !lista.Take(k).Contains(c)) : 0;
+
             int escolhido;
-            if (antes > 0 && Livre(antes, i, f)) escolhido = antes;
+            if (aoLado > 0) escolhido = aoLado;
+            else if (antes > 0 && Livre(antes, i, f)) escolhido = antes;
             else
             {
-                // Referência de um desdobramento: o cais da viatura principal (já atribuído agora) ou o de uma já dentro.
-                int? referencia = k > 0 && lista[0] > 0 ? lista[0] : caisDentro.TryGetValue(s.CirculacaoId, out var cd) ? cd : null;
+                // Referência de um desdobramento: o cais de uma viatura já dentro ou o da principal (já atribuído agora).
+                int? referencia = irmao > 0 ? irmao : k > 0 && lista[0] > 0 ? lista[0] : null;
                 var possiveis = (opcoes.TryGetValue(s.Zona, out var o) ? o : opcoes[nameof(ZonaCais.Comum)]).Where(x => Livre(x.Cais, i, f));
                 escolhido = (referencia is { } r
                         ? possiveis.OrderBy(x => PlantaTerminal.Lugar(x.Cais).Tipo == PlantaTerminal.Lugar(r).Tipo ? 0 : 1).ThenBy(x => DistanciaCais(x.Cais, r))
@@ -645,7 +650,8 @@ public class OperacaoService(ApplicationDbContext db, IConfiguration config, ICa
         if (PlantaTerminal.Lugar(cais).Tipo != tipo) return false;
         var vizinho = cfg.Operacionais.Where(c => c != referencia && PlantaTerminal.Lugar(c).Tipo == tipo)
             .Select(c => DistanciaCais(c, referencia)).DefaultIfEmpty(double.MaxValue).Min();
-        return DistanciaCais(cais, referencia) <= vizinho + 0.1;
+        // Folga de 0,5 m: as coordenadas da planta são arredondadas (lugares em espinha a 3,96 ou 4,08 m).
+        return DistanciaCais(cais, referencia) <= vizinho + 0.5;
     }
 
     // ───────────────────────────── Estado do dia ─────────────────────────────
@@ -776,8 +782,12 @@ public class OperacaoService(ApplicationDbContext db, IConfiguration config, ICa
         return resultado;
     }
 
-    /// <summary>O serviço foi escolhido no ecrã da entrada (ou nenhum: não planeado).</summary>
-    public async Task<ResultadoEntrada> ConfirmarEntradaAsync(DateOnly dia, int hora, string matriculaLida, int? circulacaoId, CancellationToken ct = default)
+    /// <summary>
+    /// O serviço foi escolhido no ecrã da entrada (ou nenhum: não planeado). Viaturas: quantas vão fazer o serviço
+    /// (desdobramento simulado à mão), para a primeira ficar num cais com outro livre ao lado.
+    /// </summary>
+    public async Task<ResultadoEntrada> ConfirmarEntradaAsync(DateOnly dia, int hora, string matriculaLida, int? circulacaoId, CancellationToken ct = default,
+        int viaturas = 1)
     {
         var matricula = Matriculas.Normalizar(matriculaLida);
         if (matricula.Length < 2) return Erro("Indique a matrícula lida à entrada.");
@@ -791,7 +801,7 @@ public class OperacaoService(ApplicationDbContext db, IConfiguration config, ICa
             return Erro("O serviço escolhido não se realiza neste dia.");
         var modo = servico is null ? ModoIdentificacao.NaoPlaneado
             : plano.GetValueOrDefault(servico.CirculacaoId)?.Contains(matricula) == true ? ModoIdentificacao.Automatica : ModoIdentificacao.Manual;
-        return await CriarEstadiaAsync(dia, hora, matricula, info, servico, modo, servicos, plano, ct);
+        return await CriarEstadiaAsync(dia, hora, matricula, info, servico, modo, servicos, plano, ct, viaturas: viaturas);
     }
 
     /// <summary>
@@ -878,7 +888,7 @@ public class OperacaoService(ApplicationDbContext db, IConfiguration config, ICa
 
     private async Task<ResultadoEntrada> CriarEstadiaAsync(DateOnly dia, int hora, string matricula, InfoMatricula info,
         ServicoDia? servico, ModoIdentificacao modo, IReadOnlyList<ServicoDia> servicos, Dictionary<int, List<string>> plano, CancellationToken ct,
-        bool recalcular = true)
+        bool recalcular = true, int viaturas = 1)
     {
         var saidaPrevista = servico switch
         {
@@ -889,8 +899,12 @@ public class OperacaoService(ApplicationDbContext db, IConfiguration config, ICa
         var vigor = CaisEmVigor(dia, CaisPlaneados(dia, servicos, plano).Cais);
         int? caisPlaneado = servico is null ? null : await CaisPlaneadoDaViaturaAsync(dia, servico.CirculacaoId, matricula, vigor, plano, ct);
         var reservados = await CaisReservadosAsync(dia, hora, saidaPrevista, servico?.CirculacaoId, servicos, plano, vigor, ct);
+        // Desdobramento com mais viaturas por entrar (pelo plano ou porque a simulação o indicou).
+        var comPar = servico is not null &&
+            Math.Max(viaturas, plano.GetValueOrDefault(servico.CirculacaoId)?.Count ?? 0) -
+            await db.EstadiaServicos.CountAsync(s => s.Data == dia && s.CirculacaoId == servico.CirculacaoId, ct) > 1;
         var (cais, reatribuido, notaDesdobramento) = await EscolherCaisAsync(dia, caisPlaneado, servico?.Zona ?? nameof(ZonaCais.Comum), null, hora,
-            servico?.CirculacaoId, ct, reservados);
+            servico?.CirculacaoId, ct, reservados, comPar);
 
         var planeadas = servico is null ? null : plano.GetValueOrDefault(servico.CirculacaoId);
         var estadia = new EstadiaTerminal
@@ -1092,10 +1106,10 @@ public class OperacaoService(ApplicationDbContext db, IConfiguration config, ICa
     /// outra zona), por custo e tempo de circulação da matriz de tempos. Null se não houver nenhum livre.
     /// Os cais fora de serviço (contingência) nunca são escolhidos.
     /// Desdobramento: se outra viatura do mesmo serviço já está num cais, fica ao lado dela (mesmo tipo de lugar e o
-    /// mais perto na planta); Nota explica a escolha.
+    /// mais perto na planta); Nota explica a escolha. ComPar: ainda falta entrar outra viatura do mesmo serviço.
     /// </summary>
     private async Task<(int? Cais, bool Reatribuido, string? Nota)> EscolherCaisAsync(DateOnly dia, int? planeado, string zona, int? excluirEstadiaId,
-        int hora, int? circulacaoId, CancellationToken ct, HashSet<int>? reservados = null)
+        int hora, int? circulacaoId, CancellationToken ct, HashSet<int>? reservados = null, bool comPar = false)
     {
         var cfg = terminal.Atual;
         // Reservado no plano em vigor para outro serviço que chega enquanto esta viatura cá estiver: só em último caso.
@@ -1109,30 +1123,34 @@ public class OperacaoService(ApplicationDbContext db, IConfiguration config, ICa
         var livres = cfg.Operacionais.Where(c => !ocupados.Contains(c)).ToList();
         if (livres.Count == 0) return (null, false, null);
 
-        // O cais planeado (num desdobramento, o desta viatura, já escolhido lado a lado no plano), se estiver livre.
-        if (planeado is { } p && livres.Contains(p))
-        {
-            var irmaoPlano = dentro.FirstOrDefault(e => e.MesmoServico);
-            return (p, false, irmaoPlano is null ? null
-                : $"Desdobramento com {irmaoPlano.Matricula} (cais {cfg.Nome(irmaoPlano.Cais)}): cais planeado {cfg.Nome(p)}" +
-                  (LadoALado(p, irmaoPlano.Cais, cfg) ? ", lado a lado." : $" ({DistanciaCais(p, irmaoPlano.Cais):0} m)."));
-        }
-
         if (dentro.FirstOrDefault(e => e.MesmoServico) is { } irmao)
         {
-            // Planeado ocupado: ao lado da outra viatura — primeiro o mesmo tipo de lugar, depois a distância na planta.
+            // Ao lado da outra viatura, onde ela está de facto (pode ter sido reatribuída). Um cais ao lado livre ganha ao
+            // planeado e às reservas de outros serviços, que são recalculados a seguir; sem ele, o livre mais perto.
             var tipo = PlantaTerminal.Lugar(irmao.Cais).Tipo;
-            var junto = livres.OrderBy(c => PlantaTerminal.Lugar(c).Tipo == tipo ? 0 : 1).ThenBy(Reservado).ThenBy(c => DistanciaCais(c, irmao.Cais)).First();
-            return (junto, planeado is not null,
+            var junto = livres.OrderBy(c => PlantaTerminal.Lugar(c).Tipo == tipo ? 0 : 1).ThenBy(c => LadoALado(c, irmao.Cais, cfg) ? 0 : 1)
+                .ThenBy(Reservado).ThenBy(c => DistanciaCais(c, irmao.Cais)).First();
+            return (junto, planeado is not null && junto != planeado,
                 $"Desdobramento com {irmao.Matricula} (cais {cfg.Nome(irmao.Cais)}): " +
                 (LadoALado(junto, irmao.Cais, cfg) ? $"lado a lado no cais {cfg.Nome(junto)}." : $"cais {cfg.Nome(junto)}, o livre mais perto ({DistanciaCais(junto, irmao.Cais):0} m)."));
         }
 
+        // 1.ª viatura de um desdobramento: um cais só serve bem se houver outro livre ao lado para a 2.ª.
+        List<int> Vizinhos(int c) => [.. livres.Where(v => v != c && LadoALado(v, c, cfg))];
+        var planeadoLivre = planeado is { } p && livres.Contains(p);
+        if (planeadoLivre && (!comPar || Vizinhos(planeado!.Value).Count > 0)) return (planeado, false, null);
+
         var opcoes = CaisService.OpcoesPorCategoria(cfg.CategoriasRegionais, ultimoRecurso: true, null, cfg);
         var lista = opcoes.TryGetValue(zona, out var l) ? l : opcoes[nameof(ZonaCais.Comum)];
-        var escolhido = lista.Where(o => !ocupados.Contains(o.Cais))
-            .OrderBy(o => Reservado(o.Cais)).ThenBy(o => o.Custo).ThenBy(o => cfg.PenalizacaoTempo(o.Cais)).Select(o => (int?)o.Cais).FirstOrDefault();
-        return (escolhido, escolhido is not null && planeado is not null, null);
+        var candidatos = lista.Where(o => !ocupados.Contains(o.Cais))
+            .Select(o => (o.Cais, o.Custo, Vizinhos: comPar ? Vizinhos(o.Cais) : [])).ToList();
+        if (comPar && candidatos.Any(o => o.Vizinhos.Count > 0)) candidatos.RemoveAll(o => o.Vizinhos.Count == 0);
+        else if (planeadoLivre) return (planeado, false, null); // não há dois cais livres lado a lado
+        var escolhido = candidatos
+            .OrderBy(o => Reservado(o.Cais) + (o.Vizinhos.Count > 0 ? o.Vizinhos.Min(Reservado) : 0))
+            .ThenBy(o => o.Custo).ThenBy(o => cfg.PenalizacaoTempo(o.Cais)).Select(o => (int?)o.Cais).FirstOrDefault();
+        return (escolhido, escolhido is not null && planeado is not null, planeadoLivre
+            ? $"Desdobramento: cais {cfg.Nome(escolhido!.Value)} em vez de {cfg.Nome(planeado!.Value)}, para a outra viatura ficar ao lado." : null);
     }
 
     // ───────────────────────────── Contingências ─────────────────────────────

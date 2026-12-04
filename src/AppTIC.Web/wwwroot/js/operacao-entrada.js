@@ -352,11 +352,11 @@
             return;
         }
         registarEntradaNosEventos(r);
-        const blocos = [painelEntrou(r)];
-        if (r.continuacoes?.length) blocos.push(painelContinuacao(r));
-        caixa.replaceChildren(...blocos);
+        caixa.replaceChildren(...blocosEntrou(r));
         el('op-matricula').value = '';
     }
+
+    const blocosEntrou = r => r.continuacoes?.length ? [painelEntrou(r), painelContinuacao(r)] : [painelEntrou(r)];
 
     /** Entrada nos acontecimentos: matrícula, serviço, cais e, se parte do TIC, o que se mostra ao público. */
     function registarEntradaNosEventos(r) {
@@ -518,6 +518,71 @@
         }
     });
 
+    // ───────────── Desdobramento manual: um serviço e as duas matrículas que o fazem ─────────────
+
+    let desdServicos = [];
+
+    /** Serviços por entrar perto da hora simulada (−1 h … +2 h) e os desdobramentos já planeados mais à frente. */
+    function abrirDesdobramento() {
+        const h = horaAtual();
+        desdServicos = estado.servicos
+            .filter(p => p.estado === 'Pendente' && p.servico.inicio >= h - 60 && (p.servico.inicio <= h + 120 || p.matriculas.length > 1))
+            .sort((a, b) => a.servico.inicio - b.servico.inicio);
+        el('op-desd').hidden = !desdServicos.length;
+        el('op-cenario-nota').textContent = desdServicos.length ? '' : 'Não há serviços por entrar a partir da hora simulada.';
+        if (!desdServicos.length) return;
+        el('op-desd-servico').replaceChildren(...desdServicos.map(p => criar('option', { value: p.servico.circulacaoId },
+            `${hora(p.servico.inicio)} · ${p.servico.operador} ${p.servico.viagemId} · ${p.servico.origem || '—'} → ${p.servico.destino || '—'}` +
+            (p.matriculas.length > 1 ? ` (${p.matriculas.length} viaturas planeadas)` : ''))));
+        // Sugere o próximo desdobramento planeado; senão, o próximo serviço.
+        const sugerido = desdServicos.find(p => p.matriculas.length > 1 && p.servico.inicio >= h) ?? desdServicos.find(p => p.servico.inicio >= h) ?? desdServicos[0];
+        el('op-desd-servico').value = sugerido.servico.circulacaoId;
+        preencherDesdobramento();
+        el('op-desd-servico').focus();
+    }
+
+    const desdEscolhido = () => desdServicos.find(p => String(p.servico.circulacaoId) === el('op-desd-servico').value);
+
+    /** Matrículas planeadas do serviço como ponto de partida (editáveis), com a frota do operador como sugestão. */
+    function preencherDesdobramento() {
+        const p = desdEscolhido();
+        ['op-desd-m1', 'op-desd-m2'].forEach((id, i) => {
+            el(id).value = p.matriculas[i] || '';
+            el(id).setAttribute('list', `op-frota-${p.servico.operadorId}`);
+        });
+        el('op-desd-msg').textContent = '';
+    }
+
+    async function simularDesdobramento(evento) {
+        evento.preventDefault();
+        const p = desdEscolhido();
+        const matriculas = [norm(el('op-desd-m1').value), norm(el('op-desd-m2').value)];
+        const dentro = matriculas.find(m => estado.estadias.some(e => e.saida == null && e.matricula === m));
+        const erro = matriculas.some(m => m.length < 2) ? 'Indique as duas matrículas.'
+            : matriculas[0] === matriculas[1] ? 'As duas matrículas têm de ser diferentes.'
+            : dentro ? `A viatura ${dentro} já está dentro do terminal.` : '';
+        el('op-desd-msg').textContent = erro;
+        if (erro) return;
+
+        // O relógio só avança (voltar atrás baralha a ocupação dos cais).
+        definirHora(Math.max(horaAtual(), p.servico.inicio));
+        const blocos = [];
+        el('op-desd-entrar').disabled = true;
+        try {
+            for (const matricula of matriculas) {
+                const r = await post(raiz.dataset.confirmar, { data: dataAtual(), hora: horaTxt(), matricula, circulacaoId: p.servico.circulacaoId, viaturas: matriculas.length });
+                if (r.resultado !== 'entrou') throw new Error(r.mensagem);
+                registarEntradaNosEventos(r);
+                blocos.push(...blocosEntrou(r));
+            }
+            el('op-desd').hidden = true;
+        } catch (e) {
+            blocos.push(criar('div', { class: 'op-resultado erro' }, criar('i', { class: 'bi bi-x-octagon me-1' }), e.message));
+        } finally { el('op-desd-entrar').disabled = false; }
+        el('op-resultado').replaceChildren(...blocos);
+        await carregar();
+    }
+
     // ───────────── Cenários ─────────────
 
     async function cenario(tipoCenario) {
@@ -570,24 +635,7 @@
             return;
         }
 
-        if (tipoCenario === 'desdobramento') {
-            const desd = pendentes.filter(p => p.matriculas.length > 1 && !p.matriculas.some(m => dentro.has(m)));
-            if (!desd.length) { nota.textContent = 'Não há desdobramentos pendentes (serviços com 2+ matrículas planeadas) neste dia.'; return; }
-            // De preferência o próximo a partir da hora simulada (voltar atrás no relógio baralha a ocupação dos cais).
-            const h0 = horaAtual();
-            const p = desd.filter(x => x.servico.inicio >= h0).sort((a, b) => a.servico.inicio - b.servico.inicio)[0]
-                ?? desd.sort((a, b) => Math.abs(a.servico.inicio - h0) - Math.abs(b.servico.inicio - h0))[0];
-            definirHora(Math.max(h0, p.servico.inicio + 2));
-            try {
-                const r1 = await post(raiz.dataset.entrada, { data: dataAtual(), hora: horaTxt(), matricula: p.matriculas[0] });
-                mostrar(r1, p.matriculas[0]);
-                await carregar();
-                el('op-matricula').value = p.matriculas[1];
-                nota.textContent = `${p.servico.operador} ${p.servico.viagemId} tem ${p.matriculas.length} viaturas. ${p.matriculas[0]} já entrou` +
-                    (r1.estadia?.caisNome ? ` (cais ${r1.estadia.caisNome})` : '') + `; carregue em Entrar para ${p.matriculas[1]}: deve ficar ao lado ou no cais livre mais perto.`;
-            } catch (e) { nota.textContent = e.message; }
-            return;
-        }
+        if (tipoCenario === 'desdobramento') { abrirDesdobramento(); return; }
 
         if (!pendentes.length) { nota.textContent = 'Não há serviços pendentes com matrícula planeada: gere o plano de viaturas do dia.'; return; }
 
@@ -638,7 +686,10 @@
     });
 
     el('op-form').addEventListener('submit', entrar);
-    el('op-data').addEventListener('change', () => { el('op-resultado').replaceChildren(); el('op-ultima-saida').replaceChildren(); carregar(); });
+    el('op-desd').addEventListener('submit', simularDesdobramento);
+    el('op-desd-servico').addEventListener('change', preencherDesdobramento);
+    el('op-desd-fechar').addEventListener('click', () => { el('op-desd').hidden = true; });
+    el('op-data').addEventListener('change', () => { el('op-desd').hidden = true; el('op-resultado').replaceChildren(); el('op-ultima-saida').replaceChildren(); carregar(); });
     // Escrever uma hora no campo mantém a parte do dia em que se está (véspera / dia / dia seguinte).
     el('op-hora').addEventListener('change', () => {
         const relogio = lerHora(el('op-hora').value);

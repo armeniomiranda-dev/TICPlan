@@ -168,7 +168,7 @@
                                 <li><button type="button" class="dropdown-item" data-cenario="atrasado-errada"><i class="bi bi-exclamation-triangle"></i> Atrasado, com outra matrícula</button></li>
                                 <li><button type="button" class="dropdown-item" data-cenario="encadeado"><i class="bi bi-arrow-repeat"></i> Termina e inicia outro sem sair (≤ 20 min)</button></li>
                                 <li><button type="button" class="dropdown-item" data-cenario="desconhecida"><i class="bi bi-question-circle"></i> Matrícula desconhecida</button></li>
-                                <li><button type="button" class="dropdown-item" data-cenario="desdobramento"><i class="bi bi-files"></i> Desdobramento (2 viaturas no mesmo serviço)</button></li>
+                                <li><button type="button" class="dropdown-item" data-cenario="desdobramento"><i class="bi bi-files"></i> Desdobramento (indicar 2 matrículas)…</button></li>
                                 <li><hr class="dropdown-divider" /></li>
                                 <li><h6 class="dropdown-header">Contingências</h6></li>
                                 <li><button type="button" class="dropdown-item text-danger" data-cenario="cais-fora"><i class="bi bi-cone-striped"></i> Cais fora de serviço</button></li>
@@ -177,6 +177,28 @@
                         </div>
                     </div>
                     <div id="op-cenario-nota" class="small text-body-secondary mt-1" aria-live="polite"></div>
+                    <form id="op-desd" class="border rounded p-2 mt-2" autocomplete="off" aria-labelledby="op-desd-titulo" hidden>
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <strong class="small" id="op-desd-titulo"><i class="bi bi-files"></i> Desdobramento: duas viaturas no mesmo serviço</strong>
+                            <button id="op-desd-fechar" type="button" class="btn-close btn-sm" aria-label="Fechar"></button>
+                        </div>
+                        <label class="form-label small mb-0" for="op-desd-servico">Serviço</label>
+                        <select id="op-desd-servico" class="form-select form-select-sm" required></select>
+                        <div class="row g-2 mt-0">
+                            <div class="col">
+                                <label class="form-label small mb-0" for="op-desd-m1">1.ª matrícula</label>
+                                <input id="op-desd-m1" class="form-control form-control-sm text-uppercase" placeholder="AA00BB" maxlength="15" required />
+                            </div>
+                            <div class="col">
+                                <label class="form-label small mb-0" for="op-desd-m2">2.ª matrícula</label>
+                                <input id="op-desd-m2" class="form-control form-control-sm text-uppercase" placeholder="AA00BB" maxlength="15" required />
+                            </div>
+                        </div>
+                        <div class="d-flex align-items-center gap-2 mt-2">
+                            <button id="op-desd-entrar" type="submit" class="btn btn-sm btn-primary text-nowrap"><i class="bi bi-box-arrow-in-right"></i> Entrar as duas</button>
+                            <span id="op-desd-msg" class="small text-danger" role="alert"></span>
+                        </div>
+                    </form>
                     <div id="op-resultado" aria-live="polite"></div>
                     <div id="op-msg" class="small mt-2" role="status" aria-live="polite"></div>
                 </div>

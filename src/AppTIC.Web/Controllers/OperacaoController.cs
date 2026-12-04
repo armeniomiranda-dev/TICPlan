@@ -45,7 +45,7 @@ public class OperacaoController(OperacaoService operacao, ApplicationDbContext d
     public record PedidoMatricula(string Data, int CirculacaoId, string Matricula);
     public record PedidoGerar(string Data, bool Substituir);
     public record PedidoData(string Data);
-    public record PedidoEntrada(string Data, string Hora, string Matricula, int? CirculacaoId = null);
+    public record PedidoEntrada(string Data, string Hora, string Matricula, int? CirculacaoId = null, int Viaturas = 1);
     public record PedidoContinuar(int EstadiaId, int CirculacaoId, string? Hora = null);
     public record PedidoSaida(int EstadiaId, string Data, string Hora);
 
@@ -273,7 +273,7 @@ public class OperacaoController(OperacaoService operacao, ApplicationDbContext d
     public async Task<IActionResult> ConfirmarEntrada([FromBody] PedidoEntrada pedido, CancellationToken ct)
     {
         if (LerData(pedido.Data) is not { } dia || LerHora(pedido.Hora) is not { } hora) return BadRequest("Data ou hora inválida.");
-        return Camel(await operacao.ConfirmarEntradaAsync(dia, hora, pedido.Matricula, pedido.CirculacaoId, ct));
+        return Camel(await operacao.ConfirmarEntradaAsync(dia, hora, pedido.Matricula, pedido.CirculacaoId, ct, pedido.Viaturas));
     }
 
     [HttpPost, ValidateAntiForgeryToken]
