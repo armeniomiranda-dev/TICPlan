@@ -32,8 +32,13 @@ if (builder.Configuration["DataProtection:KeysPath"] is { Length: > 0 } keysPath
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ICurrentUser, HttpCurrentUser>();
 
+var ligacao = builder.Configuration.GetConnectionString("DefaultConnection");
+// As ferramentas do EF (criar migrações, gerar o script) não precisam da base de dados.
+if (string.IsNullOrWhiteSpace(ligacao) && !EF.IsDesignTime)
+    throw new InvalidOperationException("Falta a ligação à base de dados (ConnectionStrings:DefaultConnection). Em desenvolvimento defina-a com "
+        + "\"dotnet user-secrets set\"; no servidor, na variável de ambiente ConnectionStrings__DefaultConnection. Ver o README.");
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
-    options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection"))
+    options.UseNpgsql(ligacao)
            .UseSnakeCaseNamingConvention());
 
 builder.Services.AddIdentity<ApplicationUser, IdentityRole>(options =>

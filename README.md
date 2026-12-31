@@ -266,6 +266,7 @@ O `SaveChanges` continua a impedir alterar registos de outro login a quem não �
 ```bash
 docker compose up -d                       # PostgreSQL 18 em localhost:5432 (postgres/postgres)
 cd src/AppTIC.Web
+dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=tic_plan"   # uma vez
 dotnet run                                 # aplica as migrações e cria o Admin
 ```
 
@@ -281,7 +282,7 @@ Só são criados se ainda não existirem. Para produção, defina apenas `Seed:A
 
 Configuração (`appsettings.json` ou variáveis de ambiente, ex. `ConnectionStrings__DefaultConnection`):
 
-- `ConnectionStrings:DefaultConnection` – ligação PostgreSQL
+- `ConnectionStrings:DefaultConnection` – ligação PostgreSQL. Tem a palavra-passe, por isso não fica no repositório: em desenvolvimento usa user-secrets (ver acima), no servidor a variável de ambiente `ConnectionStrings__DefaultConnection` (ver instalação no IIS). Sem ela a aplicação não arranca
 - `Seed:AdminEmail`, `Seed:AdminPassword` – primeiro Admin (só é criado se não existir)
 - `Syncfusion:LicenseKey` – chave de licença Syncfusion (sem ela aparece o aviso de versão de avaliação); não fica no repositório: em desenvolvimento usa user-secrets (`dotnet user-secrets set "Syncfusion:LicenseKey" "<chave>" -p src/AppTIC.Web`), no servidor a variável de ambiente `Syncfusion__LicenseKey` (ver instalação no IIS); `Syncfusion:Version` deve coincidir com o pacote NuGet
 - `Gtfs:StoragePath` – pasta dos .zip (por omissão `App_Data/gtfs`, um subdiretório por login); `Gtfs:MaxUploadBytes`
@@ -294,7 +295,7 @@ Migrações: `dotnet tool restore && dotnet ef migrations add <Nome> -p src/AppT
 ## Instalação no IIS (servidor 10.0.30.97)
 
 A aplicação corre no IIS com o ASP.NET Core Module (in-process). A base de dados é a `tic_plan` do PostgreSQL/PostGIS
-no mesmo servidor (`ConnectionStrings:DefaultConnection` em `appsettings.json`); as migrações aplicam-se no arranque.
+no mesmo servidor (ligação na variável de ambiente `ConnectionStrings__DefaultConnection` do application pool, passo 8); as migrações aplicam-se no arranque.
 
 **Uma vez, no servidor**
 
@@ -315,10 +316,11 @@ no mesmo servidor (`ConnectionStrings:DefaultConnection` em `appsettings.json`);
 6. Abrir as portas 443 e 80 na firewall do Windows, se for acedida a partir de outras máquinas.
 7. Para criar o primeiro administrador numa base vazia, definir `Seed:AdminEmail` e `Seed:AdminPassword`
    (p.ex. como variáveis de ambiente `Seed__AdminEmail`/`Seed__AdminPassword` no `web.config` publicado) e retirá-los depois.
-8. Definir a chave de licença Syncfusion no application pool (não no `web.config`, que é substituído em cada versão),
+8. Definir a ligação à base de dados e a chave de licença Syncfusion no application pool (não no `web.config`, que é substituído em cada versão),
    no PowerShell como administrador, e reciclar o pool:
 
    ```powershell
+   & "$env:windir\system32\inetsrv\appcmd.exe" set config -section:system.applicationHost/applicationPools "/+[name='AppTIC'].environmentVariables.[name='ConnectionStrings__DefaultConnection',value='Host=localhost;Port=5432;Username=<utilizador>;Password=<palavra-passe>;Database=tic_plan']" /commit:apphost
    & "$env:windir\system32\inetsrv\appcmd.exe" set config -section:system.applicationHost/applicationPools "/+[name='AppTIC'].environmentVariables.[name='Syncfusion__LicenseKey',value='<chave>']" /commit:apphost
    & "$env:windir\system32\inetsrv\appcmd.exe" recycle apppool AppTIC
    ```
