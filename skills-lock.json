@@ -1,0 +1,47 @@
+{
+  "skills": {
+    "agent-onboarding": {
+      "commit": "858368f21481158e82e472a6c7d93d3c9f521a05",
+      "computedHash": "8677d7a976bdade78ed3adfc75a1a9afe0594793c42e901bf5d4ac876292aa8b",
+      "skillPath": "skills/agent-onboarding/SKILL.md",
+      "source": "syncfusion/agent-onboarding-skill",
+      "sourceType": "github"
+    },
+    "syncfusion-aspnetcore-buttons": {
+      "commit": "10fc5c96628823a1fe1715a6a95da67a6e178393",
+      "computedHash": "373c0c6b2450f8e4db1cfce0e24edf5715b93afaf328935ad085af913967a23e",
+      "skillPath": "skills/syncfusion-aspnetcore-buttons/SKILL.md",
+      "source": "syncfusion/aspnetcore-ui-components-skills",
+      "sourceType": "github"
+    },
+    "syncfusion-aspnetcore-calendars": {
+      "commit": "10fc5c96628823a1fe1715a6a95da67a6e178393",
+      "computedHash": "054aee6d5db5e70beaf4f1202cdc842f5f6b0ba26a550c14774c94c4d20816e7",
+      "skillPath": "skills/syncfusion-aspnetcore-calendars/SKILL.md",
+      "source": "syncfusion/aspnetcore-ui-components-skills",
+      "sourceType": "github"
+    },
+    "syncfusion-aspnetcore-charts": {
+      "commit": "10fc5c96628823a1fe1715a6a95da67a6e178393",
+      "computedHash": "e753ece7414c30f4d6979a4ccfbf280a66233bc2eb516182b63e13bdf8e26906",
+      "skillPath": "skills/syncfusion-aspnetcore-charts/SKILL.md",
+      "source": "syncfusion/aspnetcore-ui-components-skills",
+      "sourceType": "github"
+    },
+    "syncfusion-aspnetcore-dropdowns": {
+      "commit": "10fc5c96628823a1fe1715a6a95da67a6e178393",
+      "computedHash": "6098caee8d0bce6c89040e41f0b39fcff563b252bf3958174a74ecfc53aee805",
+      "skillPath": "skills/syncfusion-aspnetcore-dropdowns/SKILL.md",
+      "source": "syncfusion/aspnetcore-ui-components-skills",
+      "sourceType": "github"
+    },
+    "syncfusion-aspnetcore-grid": {
+      "commit": "10fc5c96628823a1fe1715a6a95da67a6e178393",
+      "computedHash": "d1885dd2748d0781c75a7259c9f0fd1570866a537c819892d0871d5e513e313e",
+      "skillPath": "skills/syncfusion-aspnetcore-grid/SKILL.md",
+      "source": "syncfusion/aspnetcore-ui-components-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

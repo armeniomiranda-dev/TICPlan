@@ -56,7 +56,7 @@ Configuração (`appsettings.json` ou variáveis de ambiente, ex. `ConnectionStr
 
 - `ConnectionStrings:DefaultConnection` – ligação PostgreSQL
 - `Seed:AdminEmail`, `Seed:AdminPassword` – primeiro Admin (só é criado se não existir)
-- `Syncfusion:LicenseKey` – chave de licença Syncfusion (sem ela aparece o aviso de versão de avaliação); `Syncfusion:Version` deve coincidir com o pacote NuGet
+- `Syncfusion:LicenseKey` – chave de licença Syncfusion (sem ela aparece o aviso de versão de avaliação); não fica no repositório: em desenvolvimento usa user-secrets (`dotnet user-secrets set "Syncfusion:LicenseKey" "<chave>" -p src/AppTIC.Web`), no servidor a variável de ambiente `Syncfusion__LicenseKey` (ver instalação no IIS); `Syncfusion:Version` deve coincidir com o pacote NuGet
 - `Gtfs:StoragePath` – pasta dos .zip (por omissão `App_Data/gtfs`, um subdiretório por login); `Gtfs:MaxUploadBytes`
 - `Database:MigrateOnStartup` – aplica migrações no arranque (true por omissão)
 
@@ -88,6 +88,13 @@ no mesmo servidor (`ConnectionStrings:DefaultConnection` em `appsettings.json`);
 6. Abrir as portas 443 e 80 na firewall do Windows, se for acedida a partir de outras máquinas.
 7. Para criar o primeiro administrador numa base vazia, definir `Seed:AdminEmail` e `Seed:AdminPassword`
    (p.ex. como variáveis de ambiente `Seed__AdminEmail`/`Seed__AdminPassword` no `web.config` publicado) e retirá-los depois.
+8. Definir a chave de licença Syncfusion no application pool (não no `web.config`, que é substituído em cada versão),
+   no PowerShell como administrador, e reciclar o pool:
+
+   ```powershell
+   & "$env:windir\system32\inetsrv\appcmd.exe" set config -section:system.applicationHost/applicationPools "/+[name='AppTIC'].environmentVariables.[name='Syncfusion__LicenseKey',value='<chave>']" /commit:apphost
+   & "$env:windir\system32\inetsrv\appcmd.exe" recycle apppool AppTIC
+   ```
 
 **Em cada versão**
 
