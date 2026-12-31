@@ -71,6 +71,7 @@ builder.Services.AddScoped<GtfsDbLoader>();
 builder.Services.AddScoped<GtfsImportService>();
 builder.Services.AddScoped<ImportacaoService>();
 builder.Services.AddScoped<PlanoOperacaoService>();
+builder.Services.AddScoped<GeracaoPlanoService>();
 builder.Services.AddScoped<ExcelImportService>();
 builder.Services.AddScoped<NumeracaoService>();
 builder.Services.AddScoped<ExportacaoPlaneamento>();

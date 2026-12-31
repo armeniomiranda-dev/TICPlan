@@ -33,8 +33,11 @@ public class Importacao : OwnedEntity
     public int? PlanoOperacaoId { get; set; }
     public PlanoOperacao? PlanoOperacao { get; set; }
 
-    /// <summary>Ano dos planos de operação a que foi aplicada (fixo depois da primeira aplicação).</summary>
+    /// <summary>Ano dos planos de operação a que foi aplicada; no Excel, o primeiro ano com dias na folha.</summary>
     public int? AnoPlano { get; set; }
+
+    /// <summary>Anos dos planos, para mostrar: "2026" ou "2026–2027".</summary>
+    public string? AnosPlano => AnoPlano is not { } a ? null : DataFim?.Year > a ? $"{a}–{DataFim.Value.Year}" : $"{a}";
 
     /// <summary>Feed de origem (importações GTFS).</summary>
     public int? GtfsFeedId { get; set; }

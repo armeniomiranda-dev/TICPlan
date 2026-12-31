@@ -34,6 +34,10 @@
                 <label asp-for="Comentarios" class="form-label"></label>
                 <input asp-for="Comentarios" class="form-control" />
             </div>
+            @if (Model.Id != 0)
+            {
+                <div class="col-12 small"><a asp-controller="Operadores" asp-action="Edit" asp-route-id="@Model.Id">Alvará, âmbito e paragens GTFS do grupo</a></div>
+            }
             <div class="col-12">
                 <div class="d-flex justify-content-between align-items-end mb-1">
                     <label class="form-label mb-0">Operadores do grupo</label>

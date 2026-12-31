@@ -27,15 +27,13 @@ public class PlanoOperacaoService(ApplicationDbContext db, ImportacaoService imp
         await db.Operadores.IgnoreQueryFilters().Where(o => o.Id == operadorId).Select(o => o.GrupoId ?? o.Id).FirstAsync(ct);
 
     /// <summary>
-    /// Planos já existentes onde a importação vai cair (para saber o que é novo/atualizado): vazio na substituição
-    /// (são criados planos novos). Lança InvalidDataException se o plano escolhido não estiver em vigor.
+    /// Planos já existentes onde a importação vai cair (Id → ano), para saber o que é novo/atualizado: vazio na
+    /// substituição (são criados planos novos).
     /// </summary>
-    public async Task<List<int>> PlanosExistentesAsync(DestinoPlano destino, IReadOnlyCollection<int> titulares, CancellationToken ct = default)
-    {
-        if (destino.Modo == ModoPlano.Substituir) return [];
-        if (destino.PlanoId is { } id) return [(await PlanoSelecionadoAsync(id, null, ct)).Id];
-        return (await EmVigorAsync(destino.Ano, titulares, ct)).Select(p => p.Id).ToList();
-    }
+    public async Task<Dictionary<int, int>> PlanosExistentesAsync(ModoPlano modo, IReadOnlyCollection<int> anos,
+        IReadOnlyCollection<int> titulares, CancellationToken ct = default) =>
+        modo == ModoPlano.Substituir ? []
+            : (await EmVigorAsync(null, titulares, ct)).Where(p => anos.Contains(p.Ano)).ToDictionary(p => p.Id, p => p.Ano);
 
     /// <summary>
     /// Plano de destino de um titular. Substituir: cria o plano TIC-Ano-Operador-(n+1) e passa o plano em vigor desse
@@ -88,41 +86,31 @@ public class PlanoOperacaoService(ApplicationDbContext db, ImportacaoService imp
     }
 
     /// <summary>
-    /// Escolha do plano para o formulário de importação. <paramref name="titulares"/>: o operador/grupo do feed GTFS
-    /// (um) ou os da folha Excel (vários: cada um vai para o seu plano). Por omissão importa para os planos em vigor do
-    /// ano sugerido (criados se não existirem).
+    /// Planos de destino para o formulário de importação. O ano não se escolhe: são os anos com dias no calendário
+    /// importado. <paramref name="alvos"/>: operador/grupo e ano com dias (no GTFS um só titular; no Excel, os da folha).
+    /// Por omissão importa para os planos em vigor desses anos, criando os que não existirem.
     /// </summary>
-    public async Task<DestinoPlanoVm> EscolhaAsync(ModoPlano? modo, int? ano, int? planoId, PlanoOperacao? fixo, int? anoFixo,
-        int anoSugerido, IReadOnlyCollection<int> titulares, bool variosTitulares, CancellationToken ct = default)
+    /// <param name="fixo">Plano a que o lote já pertence (GTFS): fica nele.</param>
+    /// <param name="jaAplicada">Lote já aplicado: volta aos planos em vigor, sem os substituir.</param>
+    public async Task<DestinoPlanoVm> EscolhaAsync(ModoPlano? modo, PlanoOperacao? fixo, bool jaAplicada, IReadOnlyCollection<int> anos,
+        IReadOnlyCollection<(int Titular, int Ano)> alvos, bool variosTitulares, CancellationToken ct = default)
     {
-        var vm = new DestinoPlanoVm { VariosTitulares = variosTitulares, AnoFixo = fixo?.Ano ?? anoFixo };
         if (fixo is not null)
+            return new DestinoPlanoVm { Fixo = fixo, Modo = ModoPlano.ImportarNoSelecionado, Anos = [fixo.Ano], VariosTitulares = variosTitulares };
+        var vm = new DestinoPlanoVm
         {
-            (vm.Fixo, vm.Modo, vm.PlanoId, vm.Ano) = (fixo, ModoPlano.ImportarNoSelecionado, fixo.Id, fixo.Ano);
-            return vm;
-        }
-        vm.EmVigor = await EmVigorAsync(null, titulares, ct);
-        var escolhido = planoId is null || variosTitulares ? null : vm.EmVigor.FirstOrDefault(p => p.Id == planoId);
-        vm.Ano = anoFixo ?? escolhido?.Ano ?? ano ?? anoSugerido;
-        vm.Modo = anoFixo is not null ? ModoPlano.ImportarNoSelecionado : modo ?? ModoPlano.ImportarNoSelecionado;
-        var doAno = vm.EmVigor.Where(p => p.Ano == vm.Ano).ToList();
-        if (vm.Modo == ModoPlano.ImportarNoSelecionado && !variosTitulares)
-        {
-            // Um só titular: o plano escolhido (de qualquer ano) ou o em vigor do ano; sem nenhum, cria-se.
-            var plano = escolhido ?? doAno.FirstOrDefault()
-                ?? (modo == ModoPlano.ImportarNoSelecionado && anoFixo is null ? vm.EmVigor.FirstOrDefault() : null);
-            vm.PlanoId = plano?.Id;
-            if (plano is not null) vm.Ano = plano.Ano;
-        }
-        vm.Afetados = vm.Modo == ModoPlano.Substituir ? doAno : vm.PlanoId is null ? doAno : vm.EmVigor.Where(p => p.Id == vm.PlanoId).ToList();
-        vm.Novos = vm.Modo == ModoPlano.Substituir ? titulares.Count
-            : vm.PlanoId is not null ? 0 : titulares.Count(t => doAno.All(p => p.OperadorId != t));
-        if (titulares.Count == 1)
-        {
-            var t = titulares.First();
-            var ultimo = await db.PlanosOperacao.Where(p => p.Ano == vm.Ano && p.OperadorId == t).MaxAsync(p => (int?)p.Numero, ct) ?? 0;
-            vm.NovoCodigo = PlanoOperacao.Formatar(vm.Ano, t, ultimo + 1);
-        }
+            VariosTitulares = variosTitulares, JaAplicada = jaAplicada, Anos = anos.Order().ToList(),
+            Modo = jaAplicada ? ModoPlano.ImportarNoSelecionado : modo ?? ModoPlano.ImportarNoSelecionado
+        };
+        var titulares = alvos.Select(a => a.Titular).Distinct().ToList();
+        vm.Afetados = (await EmVigorAsync(null, titulares, ct)).Where(p => alvos.Contains((p.OperadorId, p.Ano))).OrderBy(p => p.Ano).ToList();
+        var novos = vm.Modo == ModoPlano.Substituir ? alvos.ToList()
+            : alvos.Where(a => vm.Afetados.All(p => (p.OperadorId, p.Ano) != a)).ToList();
+        var ultimos = (await db.PlanosOperacao.Where(p => titulares.Contains(p.OperadorId)).GroupBy(p => new { p.OperadorId, p.Ano })
+            .Select(g => new { g.Key.OperadorId, g.Key.Ano, Numero = g.Max(p => p.Numero) }).ToListAsync(ct))
+            .ToDictionary(x => (x.OperadorId, x.Ano), x => x.Numero);
+        vm.CodigosNovos = novos.OrderBy(a => a.Ano).ThenBy(a => a.Titular)
+            .Select(a => PlanoOperacao.Formatar(a.Ano, a.Titular, ultimos.GetValueOrDefault(a) + 1)).ToList();
         return vm;
     }
 
@@ -142,16 +130,9 @@ public class PlanoOperacaoService(ApplicationDbContext db, ImportacaoService imp
         return (inicio is { } a && a > i ? a : i, fim is { } b && b < f ? b : f);
     }
 
-    /// <summary>
-    /// Plano em vigor para uma circulação criada à mão: o do operador/grupo no ano do primeiro dia de circulação
-    /// (ou no ano atual), se existir. Sem plano em vigor, a circulação fica sem plano.
-    /// </summary>
-    public async Task<int?> PlanoParaCirculacaoManualAsync(int operadorId, DateOnly? primeiroDia, CancellationToken ct = default)
-    {
-        var titular = await TitularAsync(operadorId, ct);
-        var ano = (primeiroDia ?? DateOnly.FromDateTime(DateTime.Today)).Year;
-        return (await EmVigorDoTitularAsync(ano, titular, ct))?.Id;
-    }
+    /// <summary>Plano em vigor do operador (ou do seu grupo) num ano; é criado se ainda não existir.</summary>
+    public async Task<PlanoOperacao> GarantirAsync(int ano, int operadorId, string motivo, CancellationToken ct = default) =>
+        await ResolverAsync(new DestinoPlano(ModoPlano.ImportarNoSelecionado, ano, null), await TitularAsync(operadorId, ct), motivo, ct);
 
     // ---- Caixote de lixo ----
 

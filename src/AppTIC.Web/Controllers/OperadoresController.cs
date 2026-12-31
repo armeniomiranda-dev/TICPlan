@@ -15,19 +15,20 @@ public class OperadoresController(ApplicationDbContext db, ICurrentUser currentU
 {
     public async Task<IActionResult> Index()
     {
-        var rows = await db.Operadores
+        // Os grupos também são operadores, mas gerem-se só em Grupos.
+        var rows = await db.Operadores.Where(o => !o.EGrupo)
             .OrderBy(o => o.Designacao)
             .Select(o => new
             {
                 o.Id, o.Nif, o.Designacao, o.Abreviatura, o.Alvara, o.AlvaraValidade, o.Ambito, NumCirculacoes = o.Circulacoes.Count,
-                Dono = currentUser.IsAdmin ? o.Owner!.Email : null, o.EGrupo,
-                Grupo = o.Grupo != null ? o.Grupo.Abreviatura ?? o.Grupo.Designacao : null, NumMembros = o.Membros.Count,
+                Dono = currentUser.IsAdmin ? o.Owner!.Email : null,
+                Grupo = o.Grupo != null ? o.Grupo.Abreviatura ?? o.Grupo.Designacao : null,
                 o.PrefixoIdTic, PrefixoGrupo = o.Grupo != null ? o.Grupo.PrefixoIdTic : null,
                 o.Cor, CorGrupo = o.Grupo != null ? o.Grupo.Cor : null
             })
             .ToListAsync();
         return View(rows.Select(o => new OperadorRow(o.Id, o.Nif ?? "", o.Designacao, o.Abreviatura, o.Alvara, o.AlvaraValidade.ToDateTime(),
-            o.Ambito?.DisplayName(), o.NumCirculacoes, o.Dono, o.EGrupo ? $"Grupo ({o.NumMembros})" : o.Grupo,
+            o.Ambito?.DisplayName(), o.NumCirculacoes, o.Dono, o.Grupo,
             (o.PrefixoGrupo ?? o.PrefixoIdTic) is { } p ? $"{p}XXX" : null, CoresOperador.De(o.Id, o.Cor, o.CorGrupo))).ToList());
     }
 
@@ -98,8 +99,8 @@ public class OperadoresController(ApplicationDbContext db, ICurrentUser currentU
 
         await log.LogAsync(CategoriaRegisto.Dados, model.Id == 0 ? "Criar operador" : "Editar operador",
             $"Operador {entity.Nif} – {entity.Designacao}.", ownerId: entity.OwnerId);
-        TempData["Ok"] = "Operador guardado.";
-        return RedirectToAction(nameof(Index));
+        TempData["Ok"] = entity.EGrupo ? "Grupo guardado." : "Operador guardado.";
+        return RedirectToAction(nameof(Index), entity.EGrupo ? "Grupos" : "Operadores");
     }
 
     [HttpPost, ValidateAntiForgeryToken]

@@ -12,6 +12,7 @@
 <div class="page-header">
     <h1>Planos de operação</h1>
     <div class="d-flex gap-2 flex-wrap">
+        <a class="btn btn-primary" asp-action="Gerar" asp-route-ano="@anoFiltro"><i class="bi bi-journal-plus"></i> Gerar plano</a>
         <a class="btn btn-outline-primary" asp-controller="Importacoes" asp-action="Excel"><i class="bi bi-file-earmark-spreadsheet"></i> Importar do Excel</a>
         <a class="btn btn-outline-primary" asp-controller="GtfsFeeds" asp-action="Index"><i class="bi bi-file-earmark-zip"></i> Importar do GTFS</a>
         <a class="btn btn-outline-danger" asp-action="Lixo"><i class="bi bi-trash3"></i> Caixote de lixo (@noLixo)</a>
@@ -21,7 +22,8 @@
 <p class="text-muted small">
     Cada <strong>operador</strong> (ou o seu <strong>grupo</strong>, se pertencer a um) tem um <strong>plano de operação por ano</strong>, com o código
     <code>TIC-Ano-Operador-Número</code> (o operador é o Id do operador ou do grupo). As importações do GTFS vão para o plano do operador do feed;
-    as do Excel, para o plano de cada operador da folha; as circulações criadas à mão ficam no plano em vigor do operador.
+    as do Excel, para o plano de cada operador da folha; as circulações criadas à mão ficam no plano do ano dos dias marcados no calendário. O plano de um ano é criado quando há dias desse ano e ainda não existe.
+    <strong>Gerar plano</strong> cria o plano de um ano a partir das circulações já registadas com dias nesse ano.
     <strong>Substituir</strong> cria o plano com o número seguinte e o anterior fica "Substituído". O <strong>plano geral</strong> de um ano é a
     soma dos planos em vigor. O calendário vai de 1 de janeiro a 31 de dezembro, contado pelo dia de chegada ao TIC.
     Apagar um plano envia-o para o <strong>caixote de lixo</strong>, de onde pode ser restaurado ou apagado definitivamente.
@@ -29,8 +31,8 @@
 @if (semPlano > 0)
 {
     <div class="alert alert-secondary small py-2">
-        <i class="bi bi-info-circle"></i> @semPlano circulação(ões) sem plano (manuais ou importadas antes dos planos). Passam para o plano do seu
-        operador quando uma importação tiver o mesmo ID de viagem.
+        <i class="bi bi-info-circle"></i> @semPlano circulação(ões) sem plano (manuais ou importadas antes dos planos). Use <a asp-action="Gerar" asp-route-ano="@anoFiltro" class="alert-link">Gerar plano</a>
+        para as associar ao plano do ano em que têm dias.
     </div>
 }
 
@@ -96,6 +98,6 @@
 @if (Model.Count == 0)
 {
     <div class="card"><div class="card-body text-muted text-center small">
-        Não há planos de operação@(noLixo > 0 ? " fora do caixote de lixo" : ""). São criados ao importar do GTFS ou do Excel.
+        Não há planos de operação@(noLixo > 0 ? " fora do caixote de lixo" : ""). Use "Gerar plano", ou importe do GTFS ou do Excel.
     </div></div>
 }

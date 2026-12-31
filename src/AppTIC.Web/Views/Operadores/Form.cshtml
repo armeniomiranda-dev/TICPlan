@@ -1,7 +1,7 @@
 @model Operador
 @inject Microsoft.Extensions.Options.IOptions<GtfsOptions> GtfsOpts
 @{
-    ViewData["Title"] = Model.Id == 0 ? "Novo operador" : "Editar operador";
+    ViewData["Title"] = Model.Id == 0 ? "Novo operador" : Model.EGrupo ? "Editar grupo" : "Editar operador";
     var ambitos = EnumExtensions.ToLookup<Ambito>();
     var grupos = (List<LookupItem>)ViewBag.Grupos;
     var membros = (List<string>)ViewBag.Membros;
@@ -91,7 +91,7 @@
     </div>
     <div class="card-footer d-flex gap-2">
         <button type="submit" class="btn btn-primary"><i class="bi bi-check-lg"></i> Guardar</button>
-        <a asp-action="Index" class="btn btn-outline-secondary">Cancelar</a>
+        <a asp-controller="@(Model.EGrupo ? "Grupos" : "Operadores")" asp-action="Index" class="btn btn-outline-secondary">Cancelar</a>
     </div>
 </form>
 

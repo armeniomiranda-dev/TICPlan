@@ -43,9 +43,9 @@ public class NumeracaoIdTicController(ApplicationDbContext db, IActivityLog log,
                 Capacidade - (ultimo ?? 0), circulacoes.Count(c => c.IdTic is null && abrangidos.Contains(c.OperadorId))));
         }
 
-        // Problemas: ID TIC repetido, ou fora do intervalo do operador.
+        // Problemas: ID TIC repetido, ou fora do intervalo do operador. A mesma viagem em planos de anos diferentes não é repetição.
         var problemas = new List<IdTicProblemaRow>();
-        foreach (var g in circulacoes.Where(c => c.IdTic is not null).GroupBy(c => c.IdTic).Where(g => g.Count() > 1))
+        foreach (var g in circulacoes.Where(c => c.IdTic is not null).GroupBy(c => c.IdTic).Where(g => g.Select(c => (c.OperadorId, c.ViagemId)).Distinct().Count() > 1))
             problemas.AddRange(g.Select(c => new IdTicProblemaRow(c.Id, c.ViagemId, c.IdTic, c.Operador, $"ID TIC repetido ({g.Count()} circulações)")));
         foreach (var c in circulacoes.Where(c => c.IdTic is not null && prefixoDe.GetValueOrDefault(c.OperadorId) is { } p && !Encaixa(c.IdTic, p.ToString())))
             problemas.Add(new IdTicProblemaRow(c.Id, c.ViagemId, c.IdTic, c.Operador, $"fora da numeração do operador ({prefixoDe[c.OperadorId]}XXX)"));

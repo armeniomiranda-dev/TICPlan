@@ -10,6 +10,7 @@
     <div class="d-flex flex-wrap gap-2">
         @if (p.Estado == EstadoPlano.EmVigor)
         {
+            <a class="btn btn-outline-primary" asp-action="Gerar" asp-route-ano="@p.Ano" asp-route-titular="@p.OperadorId"><i class="bi bi-journal-plus"></i> Associar circulações</a>
             <a class="btn btn-outline-secondary" asp-controller="Circulacoes" asp-action="Index" asp-route-planoId="@p.Id"><i class="bi bi-bus-front"></i> Circulações (@Model.Circulacoes)</a>
         }
         @if (p.Estado == EstadoPlano.Lixo)

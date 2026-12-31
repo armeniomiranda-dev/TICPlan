@@ -1,18 +1,11 @@
 using System.Globalization;
 using System.IO.Compression;
-using CsvHelper;
-using CsvHelper.Configuration;
 
 namespace AppTIC.Web.Services;
 
 /// <summary>Leitura simples de ficheiros GTFS dentro do .zip (usada pelas integrações em tempo real STCP e Metro).</summary>
 public static class GtfsZip
 {
-    private static CsvConfiguration Config => new(CultureInfo.InvariantCulture)
-    {
-        BadDataFound = null, MissingFieldFound = null, DetectColumnCountChanges = false
-    };
-
     public static ZipArchiveEntry? Entrada(ZipArchive zip, string nome) =>
         zip.Entries.FirstOrDefault(e => e.Name.Equals(nome, StringComparison.OrdinalIgnoreCase));
 
@@ -20,15 +13,13 @@ public static class GtfsZip
     public static IEnumerable<Dictionary<string, string>> Ler(ZipArchive zip, string nome)
     {
         if (Entrada(zip, nome) is not { } entry) yield break;
-        using var reader = new StreamReader(entry.Open());
-        using var csv = new CsvReader(reader, Config);
+        using var csv = GtfsCsv.Abrir(entry);
         if (!csv.Read()) yield break;
-        csv.ReadHeader();
-        var cab = csv.HeaderRecord!.Select(h => h.Trim().TrimStart('﻿')).ToArray();
+        var cab = GtfsCsv.Cabecalho(csv);
         while (csv.Read())
         {
             var linha = new Dictionary<string, string>(cab.Length);
-            for (var i = 0; i < cab.Length; i++) linha[cab[i]] = csv.GetField(i) ?? "";
+            for (var i = 0; i < cab.Length; i++) linha[cab[i]] = csv.GetString(i);
             yield return linha;
         }
     }
@@ -37,19 +28,17 @@ public static class GtfsZip
     public static IEnumerable<(string Trip, string Paragem, int Seq, int Hora)> LerHorarios(ZipArchive zip)
     {
         if (Entrada(zip, "stop_times.txt") is not { } entry) yield break;
-        using var reader = new StreamReader(entry.Open());
-        using var csv = new CsvReader(reader, Config);
+        using var csv = GtfsCsv.Abrir(entry);
         if (!csv.Read()) yield break;
-        csv.ReadHeader();
-        var cab = csv.HeaderRecord!.Select(h => h.Trim().TrimStart('﻿')).ToList();
+        var cab = GtfsCsv.Cabecalho(csv).ToList();
         int iTrip = cab.IndexOf("trip_id"), iStop = cab.IndexOf("stop_id"), iSeq = cab.IndexOf("stop_sequence"),
             iChegada = cab.IndexOf("arrival_time"), iPartida = cab.IndexOf("departure_time");
         while (csv.Read())
         {
-            var hora = iChegada >= 0 ? csv.GetField(iChegada) : null;
-            if (string.IsNullOrEmpty(hora) && iPartida >= 0) hora = csv.GetField(iPartida);
-            yield return (csv.GetField(iTrip)!, csv.GetField(iStop)!,
-                int.Parse(csv.GetField(iSeq)!, CultureInfo.InvariantCulture), Segundos(hora ?? ""));
+            var hora = iChegada >= 0 ? csv.GetString(iChegada) : null;
+            if (string.IsNullOrEmpty(hora) && iPartida >= 0) hora = csv.GetString(iPartida);
+            yield return (csv.GetString(iTrip), csv.GetString(iStop),
+                int.Parse(csv.GetString(iSeq), CultureInfo.InvariantCulture), Segundos(hora ?? ""));
         }
     }
 

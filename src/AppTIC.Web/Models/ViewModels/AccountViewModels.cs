@@ -82,40 +82,35 @@ public class ExcelUploadViewModel
     public IFormFile? Ficheiro { get; set; }
 }
 
-/// <summary>Escolha do plano de operação numa importação: substituir o plano do ano ou importar para o plano selecionado.</summary>
+/// <summary>
+/// Planos de operação onde uma importação vai cair: os dos anos com dias no calendário importado (criados se não
+/// existirem). Só se escolhe se os planos em vigor são completados ou substituídos.
+/// </summary>
 public class DestinoPlanoVm
 {
     public AppTIC.Web.Models.Domain.ModoPlano Modo { get; set; }
-    public int Ano { get; set; }
-    public int? PlanoId { get; set; }
-    /// <summary>Planos em vigor (um por ano).</summary>
-    public List<AppTIC.Web.Models.Domain.PlanoOperacao> EmVigor { get; set; } = [];
+    /// <summary>Anos com dias a importar.</summary>
+    public List<int> Anos { get; set; } = [];
     /// <summary>A importação GTFS já foi aplicada a este plano: fica nele (não há escolha).</summary>
     public AppTIC.Web.Models.Domain.PlanoOperacao? Fixo { get; set; }
-    /// <summary>A importação Excel já foi aplicada aos planos deste ano: volta aos planos em vigor desse ano.</summary>
-    public int? AnoFixo { get; set; }
+    /// <summary>A importação Excel já foi aplicada: volta aos planos em vigor, sem os substituir.</summary>
+    public bool JaAplicada { get; set; }
     /// <summary>Excel: vários operadores/grupos, cada um no seu plano (não se escolhe um plano).</summary>
     public bool VariosTitulares { get; set; }
     /// <summary>Substituir: planos em vigor que serão substituídos. Importar: planos que recebem as circulações.</summary>
     public List<AppTIC.Web.Models.Domain.PlanoOperacao> Afetados { get; set; } = [];
-    /// <summary>Quantos planos novos vão ser criados.</summary>
-    public int Novos { get; set; }
-    /// <summary>Código do plano novo (um só operador/grupo).</summary>
-    public string? NovoCodigo { get; set; }
+    /// <summary>Códigos dos planos que vão ser criados.</summary>
+    public List<string> CodigosNovos { get; set; } = [];
 
-    public AppTIC.Web.Models.Domain.DestinoPlano Destino => new(Modo, Ano, PlanoId);
+    public string AnosTexto => string.Join(" e ", Anos);
 
     /// <summary>Texto curto do destino (botão de aplicar).</summary>
     public string Resumo => Fixo is not null ? $"plano {Fixo.Codigo}"
-        : Modo == AppTIC.Web.Models.Domain.ModoPlano.Substituir
-            ? (NovoCodigo is not null ? $"novo plano {NovoCodigo}" : $"{Novos} plano(s) novo(s) de {Ano}")
-            : PlanoId is not null ? $"plano {Afetados.FirstOrDefault()?.Codigo}"
-            : NovoCodigo is not null && Novos > 0 ? $"novo plano {NovoCodigo}"
-            : $"planos em vigor de {Ano}" + (Novos > 0 ? $" + {Novos} novo(s)" : "");
+        : $"planos de {AnosTexto}" + (CodigosNovos.Count > 0 ? $", {CodigosNovos.Count} novo(s)" : "");
 
     /// <summary>Mensagem de confirmação quando há planos a substituir (null = sem confirmação).</summary>
     public string? Confirmacao => Modo == AppTIC.Web.Models.Domain.ModoPlano.Substituir && Fixo is null && Afetados.Count > 0
-        ? $"Substituir {Afetados.Count} plano(s) em vigor de {Ano} ({string.Join(", ", Afetados.Select(p => p.Codigo))})? As circulações desses planos deixam de estar em vigor."
+        ? $"Substituir {Afetados.Count} plano(s) em vigor de {AnosTexto} ({string.Join(", ", Afetados.Select(p => p.Codigo))})? As circulações desses planos deixam de estar em vigor."
         : null;
 }
 

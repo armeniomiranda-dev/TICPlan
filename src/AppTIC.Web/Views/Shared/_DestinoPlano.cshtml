@@ -1,81 +1,52 @@
 @model DestinoPlanoVm
-@* Escolha do plano de operação de uma importação (dentro de um formulário GET: muda e atualiza a pré-visualização).
-   Os planos são por operador/grupo: no GTFS, o do operador do feed; no Excel, um por operador/grupo da folha. *@
+@* Planos de operação onde a importação vai cair (dentro de um formulário GET: muda e atualiza a pré-visualização).
+   O ano vem dos dias do calendário importado; os planos são por operador/grupo e criam-se se não existirem. *@
 @{
-    var anoAtual = DateTime.Today.Year;
-    var anos = Enumerable.Range(anoAtual - 1, 4).Union(Model.EmVigor.Select(p => p.Ano)).Append(Model.Ano).Distinct().OrderBy(a => a).ToList();
-    var escolherPlano = !Model.VariosTitulares && Model.Modo == ModoPlano.ImportarNoSelecionado && Model.EmVigor.Count > 0;
-    string Codigos(IEnumerable<PlanoOperacao> l) => string.Join(", ", l.Select(p => p.Codigo));
+    string Lista(IEnumerable<string> l) { var t = l.ToList(); return string.Join(", ", t.Take(12)) + (t.Count > 12 ? $" e mais {t.Count - 12}" : ""); }
+    var substituir = Model.Modo == ModoPlano.Substituir;
 }
 <div class="card mb-3 border-primary-subtle">
     <div class="card-body small">
-        <div class="fw-semibold mb-2"><i class="bi bi-journal-bookmark"></i> Plano de operação
-            <span class="fw-normal text-muted">(@(Model.VariosTitulares ? "um plano por operador ou grupo da folha" : "plano do operador do feed ou do seu grupo"))</span></div>
+        <div class="fw-semibold mb-2"><i class="bi bi-journal-bookmark"></i> Plano de operação @Model.AnosTexto
+            <span class="fw-normal text-muted">(@(Model.VariosTitulares ? "um plano por ano e por operador ou grupo da folha" : "um plano por ano, do operador do feed ou do seu grupo"))</span></div>
         @if (Model.Fixo is not null)
         {
-            <input type="hidden" name="planoId" value="@Model.Fixo.Id" />
             <input type="hidden" name="modo" value="@ModoPlano.ImportarNoSelecionado" />
             <span>Esta importação já pertence ao plano
                 <a asp-controller="PlanosOperacao" asp-action="Details" asp-route-id="@Model.Fixo.Id"><strong>@Model.Fixo.Codigo</strong></a>
-                e volta a ser aplicada nesse plano (calendário de 01/01/@Model.Fixo.Ano a 31/12/@Model.Fixo.Ano).</span>
-        }
-        else if (Model.AnoFixo is { } anoFixo)
-        {
-            <input type="hidden" name="modo" value="@ModoPlano.ImportarNoSelecionado" />
-            <input type="hidden" name="ano" value="@anoFixo" />
-            <span>Esta importação já foi aplicada aos planos de <strong>@anoFixo</strong> e volta aos planos em vigor de cada operador/grupo
-                @(Model.Afetados.Count > 0 ? $"({Codigos(Model.Afetados)})" : "")@(Model.Novos > 0 ? $"; cria {Model.Novos} plano(s) para quem ainda não tem" : "").</span>
+                e volta a ser aplicada nesse plano (calendário de 01/01/@Model.Fixo.Ano a 31/12/@Model.Fixo.Ano). Para outros anos, faça uma importação nova.</span>
         }
         else
         {
-            <div class="row g-2 align-items-end">
-                <div class="col-auto">
-                    <div class="form-check">
-                        <input class="form-check-input" type="radio" name="modo" id="modoSel" value="@ModoPlano.ImportarNoSelecionado"
-                               checked="@(Model.Modo == ModoPlano.ImportarNoSelecionado)" onchange="this.form.submit()" />
-                        <label class="form-check-label" for="modoSel">@(Model.VariosTitulares ? "Importar para os planos em vigor de cada operador" : "Importar para o plano selecionado")</label>
-                    </div>
-                    <div class="form-check">
-                        <input class="form-check-input" type="radio" name="modo" id="modoSub" value="@ModoPlano.Substituir"
-                               checked="@(Model.Modo == ModoPlano.Substituir)" onchange="this.form.submit()" />
-                        <label class="form-check-label" for="modoSub">@(Model.VariosTitulares ? "Substituir os planos do ano dos operadores da folha" : "Substituir o plano do ano do operador")</label>
-                    </div>
+            @if (Model.JaAplicada)
+            {
+                <input type="hidden" name="modo" value="@ModoPlano.ImportarNoSelecionado" />
+                <p class="mb-2">Esta importação já foi aplicada e volta aos planos em vigor de cada operador/grupo.</p>
+            }
+            else
+            {
+                <div class="form-check">
+                    <input class="form-check-input" type="radio" name="modo" id="modoSel" value="@ModoPlano.ImportarNoSelecionado"
+                           checked="@(!substituir)" onchange="this.form.submit()" />
+                    <label class="form-check-label" for="modoSel">Importar para os planos em vigor</label>
                 </div>
-                @if (escolherPlano)
-                {
-                    <input type="hidden" name="ano" value="@Model.Ano" />
-                    <div class="col-auto">
-                        <label class="form-label" for="planoSel">Plano</label>
-                        <select class="form-select form-select-sm" id="planoSel" name="planoId" onchange="this.form.submit()">
-                            @foreach (var p in Model.EmVigor) { <option value="@p.Id" selected="@(p.Id == Model.PlanoId)">@p.Codigo (@p.Ano)</option> }
-                        </select>
-                    </div>
-                }
-                else
-                {
-                    <div class="col-auto">
-                        <label class="form-label" for="anoPlano">Ano</label>
-                        <select class="form-select form-select-sm" id="anoPlano" name="ano" onchange="this.form.submit()">
-                            @foreach (var a in anos) { <option value="@a" selected="@(a == Model.Ano)">@a</option> }
-                        </select>
-                    </div>
-                }
-                <div class="col text-muted">
-                    @if (Model.Modo == ModoPlano.Substituir)
-                    {
-                        <span>Cria @(Model.NovoCodigo is not null ? $"o plano {Model.NovoCodigo}" : $"{Model.Novos} plano(s) novo(s) de {Model.Ano} (TIC-{Model.Ano}-operador-número)")@(Model.Afetados.Count > 0
-                            ? $", que substitui(em) {Codigos(Model.Afetados)}: as circulações desses planos deixam de estar em vigor." : $" (sem plano em vigor em {Model.Ano}).")</span>
-                    }
-                    else
-                    {
-                        <span>@(Model.Afetados.Count > 0 ? $"Acrescenta e atualiza circulações em {Codigos(Model.Afetados)}; as restantes circulações mantêm-se." : "")
-                            @(Model.Novos > 0 ? (Model.NovoCodigo is not null ? $"Cria o plano {Model.NovoCodigo} (sem plano em vigor em {Model.Ano})." : $"Cria {Model.Novos} plano(s) para operadores/grupos sem plano em vigor em {Model.Ano}.") : "")</span>
-                    }
+                <div class="form-check mb-2">
+                    <input class="form-check-input" type="radio" name="modo" id="modoSub" value="@ModoPlano.Substituir"
+                           checked="@substituir" onchange="this.form.submit()" />
+                    <label class="form-check-label" for="modoSub">Substituir os planos em vigor por planos novos</label>
                 </div>
-            </div>
-            <div class="form-text">O calendário é limitado a 1 de janeiro – 31 de dezembro de @Model.Ano, contado pelo dia de chegada ao TIC
-                (uma circulação que chega a 31/12 e parte depois da meia-noite fica neste plano, com a partida a 01/01).
-                Operadores de um grupo ficam no plano do grupo. O plano geral do ano é a soma dos planos em vigor.</div>
+            }
+            @if (Model.Afetados.Count > 0)
+            {
+                <div>@(substituir ? "Deixam de estar em vigor:" : "Recebem circulações novas e atualizadas:") <strong>@Lista(Model.Afetados.Select(p => p.Codigo))</strong></div>
+            }
+            @if (Model.CodigosNovos.Count > 0)
+            {
+                <div>@(substituir ? "São criados:" : "Ainda não existem e são criados:") <strong>@Lista(Model.CodigosNovos)</strong></div>
+            }
+            <div class="form-text">Cada dia vai para o plano do seu ano, contado pela chegada ao TIC
+                (uma circulação que chega a 31/12 e parte depois da meia-noite fica no plano do ano da chegada).
+                @(Model.VariosTitulares ? "Os operadores novos da folha também ficam com plano." : "Para importar só um ano, ajuste o intervalo de dias.")</div>
         }
     </div>
 </div>

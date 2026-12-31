@@ -115,6 +115,17 @@ os `stop_id` definidos na ficha do operador (campo "Paragens do TIC no GTFS"); s
 `Gtfs:ParagensTicPorOmissao` do `appsettings.json` (RNE `100`, FlixBus `cd022a5c-…`, CP `94_2006`, STCP `TIC1-3`/`CMP1,2,5,6`,
 Metro `5703`). Os `stop_id` são os originais de cada feed, sem o sufixo de origem (`_S2JE`, `_5G5E`, …) que o GTFS_Agg acrescenta.
 
+## Planos de operação (Dados › Planos de operação, só Admin)
+
+Um plano por operador (ou grupo) e ano civil, com o código `TIC-Ano-Operador-Número`. **Gerar plano** cria os planos de um
+ano a partir das circulações já registadas: mostra, por operador, as que têm dias nesse ano e associa-as ao plano em vigor
+(criado se não existir). Uma circulação com dias também noutros anos é separada: os dias do ano passam para uma cópia no
+plano (com percurso, horas no TIC, viaturas planeadas e serviços desses dias) e os restantes ficam na original. Se o ID de
+viagem já existir no plano, a circulação fica como está. 
+O ano nunca se escolhe à mão: vem dos dias. Ao marcar dias no calendário de uma circulação, ela fica no plano do ano desses
+dias (uma circulação por ano, com o mesmo ID de viagem; o calendário mostra todos os anos). Nas importações do GTFS e do Excel,
+cada ano com dias vai para o plano desse ano (no GTFS, um lote por ano). Em todos os casos o plano é criado se não existir.
+
 ## Importações (lotes) e folha Excel de planeamento
 
 Cada importação em bloco fica registada na tabela `importacoes` com um **nº de importação**; as circulações criadas ou

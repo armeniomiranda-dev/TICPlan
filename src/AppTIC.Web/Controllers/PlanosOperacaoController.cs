@@ -10,10 +10,10 @@ using Microsoft.EntityFrameworkCore;
 namespace AppTIC.Web.Controllers;
 
 /// <summary>
-/// Planos de operação anuais (TIC-Ano-Numero): consulta, apagar (para o caixote de lixo), restaurar e apagar definitivamente.
+/// Planos de operação anuais (TIC-Ano-Numero): gerar a partir das circulações, consulta, apagar (para o caixote de lixo), restaurar e apagar definitivamente.
 /// </summary>
 [Authorize(Roles = Roles.Admin)]
-public class PlanosOperacaoController(ApplicationDbContext db, PlanoOperacaoService planos) : Controller
+public class PlanosOperacaoController(ApplicationDbContext db, PlanoOperacaoService planos, GeracaoPlanoService geracao) : Controller
 {
     /// <summary>Planos por ano; o plano geral de cada ano é a soma dos planos em vigor dos operadores/grupos.</summary>
     public async Task<IActionResult> Index(int? ano, CancellationToken ct)
@@ -32,6 +32,39 @@ public class PlanosOperacaoController(ApplicationDbContext db, PlanoOperacaoServ
                 .ToListAsync(ct))
             .ToDictionary(x => x.Ano, x => (x.Circulacoes, x.Operadores));
         return View(lista);
+    }
+
+    /// <summary>Gerar o plano de um ano: pré-visualiza, por operador/grupo, as circulações com dias nesse ano a associar.</summary>
+    [HttpGet]
+    public async Task<IActionResult> Gerar(int? ano, int? titular, CancellationToken ct)
+    {
+        var atual = DateTime.Today.Year;
+        var a = ano is >= 2000 and <= 2100 ? ano.Value : atual;
+        var primeiro = await db.CirculacaoDias.MinAsync(d => (DateOnly?)d.Data, ct);
+        var ultimo = await db.CirculacaoDias.MaxAsync(d => (DateOnly?)d.Data, ct);
+        var (de, ate) = (Math.Min(primeiro?.Year ?? atual, atual), Math.Max(ultimo?.Year ?? atual, atual + 1));
+        ViewBag.Anos = Enumerable.Range(de, ate - de + 1).Append(a).Distinct().Order().ToList();
+        ViewBag.Ano = a;
+        ViewBag.Titular = titular;
+        return View(await geracao.PreverAsync(a, titular, ct));
+    }
+
+    [HttpPost, ValidateAntiForgeryToken]
+    public async Task<IActionResult> Gerar(int ano, int[] titulares, int? titular, CancellationToken ct)
+    {
+        try
+        {
+            var r = await geracao.GerarAsync(ano, titulares, ct);
+            TempData["Ok"] = $"Plano de {ano}: {r.Criados} plano(s) criado(s) e {r.Associadas + r.Separadas} circulação(ões) associada(s)"
+                + (r.Separadas > 0 ? $", das quais {r.Separadas} separada(s) por terem dias noutros anos" : "")
+                + (r.Conflitos > 0 ? $". {r.Conflitos} não associada(s): o ID de viagem já existe no plano." : ".");
+            return r.Planos.Count == 1 ? RedirectToAction(nameof(Details), new { id = r.Planos[0].Id }) : RedirectToAction(nameof(Index), new { ano });
+        }
+        catch (InvalidDataException ex)
+        {
+            TempData["Erro"] = ex.Message;
+            return RedirectToAction(nameof(Gerar), new { ano, titular });
+        }
     }
 
     /// <summary>Caixote de lixo: planos apagados, que podem ser restaurados ou apagados definitivamente.</summary>

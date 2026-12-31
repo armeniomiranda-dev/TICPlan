@@ -111,7 +111,7 @@ public class GtfsFeedsController(ApplicationDbContext db, GtfsFeedService gtfs, 
         {
             return Json(await Task.Run(() => GtfsMapa.GeoJson(path, paragensTic), ct));
         }
-        catch (Exception ex) when (ex is InvalidDataException or IOException or CsvHelper.CsvHelperException)
+        catch (Exception ex) when (ex is InvalidDataException or IOException or CsvHelper.CsvFormatException)
         {
             return Problem($"Não foi possível ler o feed: {ex.Message}");
         }
@@ -121,7 +121,7 @@ public class GtfsFeedsController(ApplicationDbContext db, GtfsFeedService gtfs, 
 
     [Authorize(Roles = Roles.Admin)]
     public async Task<IActionResult> Importar(int id, DateOnly? inicio, DateOnly? fim, int? importacaoId,
-        ModoPlano? modo, int? ano, int? planoId, CancellationToken ct)
+        ModoPlano? modo, CancellationToken ct)
     {
         var feed = await db.GtfsFeeds.Include(f => f.Operador).FirstOrDefaultAsync(f => f.Id == id, ct);
         if (feed is null) return NotFound();
@@ -150,44 +150,48 @@ public class GtfsFeedsController(ApplicationDbContext db, GtfsFeedService gtfs, 
         var (i, f) = (inicio ?? lote?.DataInicio ?? feed.DataInicio ?? intervalo?.Inicio ?? hoje,
                       fim ?? lote?.DataFim ?? feed.DataFim ?? intervalo?.Fim ?? hoje);
         if (f < i) f = i;
-        // Plano de operação (ano) e calendário limitado a 1 jan – 31 dez desse ano.
-        var anoSugerido = i <= hoje && hoje <= f ? hoje.Year : i.Year;
-        // O plano é do operador do feed (ou do seu grupo).
-        int[] titular = [PlanoOperacao.Titular(feed.Operador!)];
-        var destino = await planos.EscolhaAsync(modo, ano, planoId, lote?.PlanoOperacao, null, anoSugerido, titular, false, ct);
-        (i, f) = PlanoOperacaoService.LimitarAoAno(destino.Ano, i, f);
-        if (f < i) (i, f) = PlanoOperacaoService.LimitarAoAno(destino.Ano, null, null);
+        if (f.DayNumber - i.DayNumber > MaxDiasImportacao) f = i.AddDays(MaxDiasImportacao);
+        // Os dias determinam os planos (um por ano), do operador do feed ou do seu grupo. Um lote que já tem plano fica nele.
+        if (lote?.PlanoOperacao is { } doLote)
+        {
+            (i, f) = PlanoOperacaoService.LimitarAoAno(doLote.Ano, i, f);
+            if (f < i) (i, f) = PlanoOperacaoService.LimitarAoAno(doLote.Ano, null, null);
+        }
+        var titular = PlanoOperacao.Titular(feed.Operador!);
+        var anos = GtfsImportService.Anos(dados, dados.Viagens, i, f);
+        var destino = await planos.EscolhaAsync(modo, lote?.PlanoOperacao, false, anos, anos.Select(a => (titular, a)).ToList(), false, ct);
         ViewBag.Feed = feed;
         ViewBag.Intervalo = intervalo;
         ViewBag.Importacao = lote;
         ViewBag.Destino = destino;
         ViewBag.Importacoes = await db.Importacoes.Where(x => x.GtfsFeedId == id).OrderByDescending(x => x.Id)
             .Select(x => new ImportacaoResumo(x.Id, x.AplicadaEm, x.DataInicio, x.DataFim, x.Circulacoes.Count)).ToListAsync(ct);
-        return View(await importacao.PreverAsync(feed, dados, i, f, await planos.PlanosExistentesAsync(destino.Destino, titular, ct), ct));
+        return View(await importacao.PreverAsync(feed, dados, i, f, 
+            (await planos.PlanosExistentesAsync(destino.Modo, destino.Anos, [titular], ct)).Keys, ct));
     }
 
     [HttpPost, ValidateAntiForgeryToken, Authorize(Roles = Roles.Admin)]
     public async Task<IActionResult> Importar(int id, DateOnly inicio, DateOnly fim, string[] rotas, int? importacaoId,
-        ModoPlano modo, int ano, int? planoId, CancellationToken ct)
+        ModoPlano modo, CancellationToken ct)
     {
         var feed = await db.GtfsFeeds.Include(f => f.Operador).FirstOrDefaultAsync(f => f.Id == id, ct);
         if (feed is null) return NotFound();
         if (fim < inicio || fim.DayNumber - inicio.DayNumber > MaxDiasImportacao || rotas.Length == 0)
         {
-            TempData["Erro"] = "Escolha pelo menos uma rota e um intervalo válido dentro do ano do plano.";
-            return RedirectToAction(nameof(Importar), new { id, inicio = inicio.ToString("yyyy-MM-dd"), fim = fim.ToString("yyyy-MM-dd"), importacaoId, modo, ano, planoId });
+            TempData["Erro"] = "Escolha pelo menos uma rota e um intervalo válido (até 2 anos).";
+            return RedirectToAction(nameof(Importar), new { id, inicio = inicio.ToString("yyyy-MM-dd"), fim = fim.ToString("yyyy-MM-dd"), importacaoId, modo });
         }
         try
         {
             var dados = await importacao.LerAsync(feed, ct);
             var r = await importacao.ImportarAsync(feed, dados, rotas.ToHashSet(StringComparer.Ordinal), inicio, fim,
-                new DestinoPlano(modo, ano, planoId), importacaoId, ct);
+                modo, importacaoId, ct);
             TempData[r.Ignoradas > 0 ? "Erro" : "Ok"] =
-                $"Importação #{r.ImportacaoId} concluída: {r.ParagensNovas} paragens novas, {r.ParagensAtualizadas} atualizadas; {r.CirculacoesNovas} circulações novas, "
+                $"Importação {string.Join(", ", r.Lotes.Select(l => $"#{l.Id} (plano {l.Plano})"))} concluída: {r.ParagensNovas} paragens novas, {r.ParagensAtualizadas} atualizadas; {r.CirculacoesNovas} circulações novas, "
                 + $"{r.CirculacoesAtualizadas} atualizadas" + (r.Ignoradas > 0 ? $", {r.Ignoradas} ignoradas por conflito" : "") + $"; {r.Dias} dias de calendário.";
             return RedirectToAction("Details", "Importacoes", new { id = r.ImportacaoId });
         }
-        catch (Exception ex) when (ex is InvalidDataException or IOException or CsvHelper.CsvHelperException or DbUpdateException)
+        catch (Exception ex) when (ex is InvalidDataException or IOException or CsvHelper.CsvFormatException or DbUpdateException)
         {
             await log.LogAsync(CategoriaRegisto.Gtfs, "Importação", $"Erro na importação: {ex.GetBaseException().Message}", NivelRegisto.Erro, feed.Id, feed.OwnerId);
             TempData["Erro"] = $"Erro na importação: {ex.GetBaseException().Message}";

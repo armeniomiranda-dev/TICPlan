@@ -127,7 +127,7 @@ public class GtfsFeedService(
                     $"Ficheiros/colunas fora da referência GTFS, não gravados: {string.Join(", ", r.Ignorados.Take(30))}{(r.Ignorados.Count > 30 ? ", …" : "")}.",
                     NivelRegisto.Aviso, feed.Id, feed.OwnerId);
         }
-        catch (Exception ex) when (ex is InvalidDataException or IOException or CsvHelper.CsvHelperException or Npgsql.NpgsqlException or System.Text.Json.JsonException)
+        catch (Exception ex) when (ex is InvalidDataException or IOException or CsvHelper.CsvFormatException or Npgsql.NpgsqlException or System.Text.Json.JsonException)
         {
             await log.LogAsync(CategoriaRegisto.Gtfs, "Base de dados", $"Feed não gravado no schema gtfs (nada foi alterado): {ex.Message}",
                 NivelRegisto.Erro, feed.Id, feed.OwnerId);
@@ -181,7 +181,7 @@ public class GtfsFeedService(
                 $"GTFS filtrado: {r.Viagens} viagens que passam no TIC, {r.Horarios} horários, {r.Rotas} rotas, {r.Paragens} paragens.",
                 r.Viagens == 0 ? NivelRegisto.Aviso : NivelRegisto.Info, feed.Id, feed.OwnerId);
         }
-        catch (Exception ex) when (ex is InvalidDataException or IOException or CsvHelper.CsvHelperException)
+        catch (Exception ex) when (ex is InvalidDataException or IOException or CsvHelper.CsvFormatException)
         {
             if (File.Exists(destino)) File.Delete(destino);
             await db.SaveChangesAsync(ct);

@@ -54,12 +54,12 @@
             }
             else if (imp.AnoPlano is { } anoPlano)
             {
-                <a asp-controller="PlanosOperacao" asp-action="Index" asp-route-ano="@anoPlano">Planos de @anoPlano</a>
+                <a asp-controller="PlanosOperacao" asp-action="Index" asp-route-ano="@anoPlano">Planos de @imp.AnosPlano</a>
                 <span class="text-muted">(um por operador/grupo)</span>
             }
             else
             {
-                <span>– (escolhido ao aplicar)</span>
+                <span>– (definido pelas datas, ao aplicar)</span>
             }
         </div>
         @if (excel)

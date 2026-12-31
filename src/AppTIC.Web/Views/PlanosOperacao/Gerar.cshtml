@@ -1,0 +1,110 @@
+@model List<AppTIC.Web.Services.LinhaGeracaoPlano>
+@{
+    var ano = (int)ViewBag.Ano;
+    var titular = (int?)ViewBag.Titular;
+    var anos = (List<int>)ViewBag.Anos;
+    ViewData["Title"] = $"Gerar plano de operação {ano}";
+}
+<div class="page-header">
+    <h1>Gerar plano de operação <span class="text-primary">@ano</span></h1>
+    <a class="btn btn-outline-secondary" asp-action="Index">Voltar aos planos</a>
+</div>
+
+<form method="get" asp-action="Gerar" class="d-flex flex-wrap align-items-end gap-3 mb-3">
+    @if (titular is not null) { <input type="hidden" name="titular" value="@titular" /> }
+    <div>
+        <label class="form-label small mb-0" for="ano">Ano do plano</label>
+        <select class="form-select" id="ano" name="ano" onchange="this.form.submit()">
+            @foreach (var a in anos) { <option value="@a" selected="@(a == ano)">@a</option> }
+        </select>
+    </div>
+    @if (titular is not null) { <a class="btn btn-outline-secondary" asp-action="Gerar" asp-route-ano="@ano">Ver todos os operadores</a> }
+</form>
+
+<p class="text-muted small">
+    Associa ao plano de cada operador (ou grupo) as circulações com dias entre 01/01/@ano e 31/12/@ano. Se o operador já tem plano
+    em vigor em @ano, as circulações em falta são acrescentadas a esse plano; senão, é criado um plano novo.
+    Uma circulação com dias também noutros anos é <strong>separada</strong>: os dias de @ano ficam no plano de @ano e os restantes
+    ficam na circulação original, que entra no plano do outro ano quando o gerar.
+</p>
+
+<form method="post" asp-action="Gerar" id="formGerar">
+    <input type="hidden" name="ano" value="@ano" />
+    @if (titular is not null) { <input type="hidden" name="titular" value="@titular" /> }
+    <div class="card mb-3">
+        <div class="table-responsive">
+        <table class="table table-sm table-hover mb-0 small align-middle">
+            <thead>
+                <tr>
+                    <th><input type="checkbox" class="form-check-input" id="todos" aria-label="Escolher todos" /></th>
+                    <th>Operador / grupo</th><th>Plano de @ano</th>
+                    <th class="text-end">Já no plano</th><th class="text-end">A associar</th>
+                    <th class="text-end" title="Têm dias em @ano e noutros anos">A separar</th><th class="text-end">Conflitos</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var l in Model)
+                {
+                    // Com plano e nada a acrescentar não há o que fazer; sem circulações pode criar-se o plano vazio.
+                    var nada = l.EmVigor is not null && l.Total == 0;
+                    <tr class="@(l.Total == 0 ? "text-muted" : "")">
+                        <td><input type="checkbox" class="form-check-input titular" name="titulares" value="@l.TitularId" id="t@(l.TitularId)" checked="@(l.Total > 0)" disabled="@nada" data-total="@l.Total" /></td>
+                        <td><label for="t@(l.TitularId)">@l.Nome @if (l.EGrupo) { <span class="badge text-bg-secondary">grupo</span> }</label></td>
+                        <td class="text-nowrap">
+                            @if (l.EmVigor is not null)
+                            {
+                                <a asp-action="Details" asp-route-id="@l.EmVigor.Id">@l.Codigo</a> <span class="badge plano-EmVigor">Em vigor</span>
+                            }
+                            else { <span>@l.Codigo</span> <span class="badge text-bg-info">novo</span> }
+                        </td>
+                        <td class="text-end">@l.JaNoPlano.ToString("N0")</td>
+                        <td class="text-end fw-semibold">@l.Associar.ToString("N0")</td>
+                        <td class="text-end">@l.Separar.ToString("N0")</td>
+                        <td class="text-end">
+                            @if (l.Conflitos.Count > 0)
+                            {
+                                <span class="badge text-bg-warning" title="@string.Join(", ", l.Conflitos.Take(20))@(l.Conflitos.Count > 20 ? "…" : "")">@l.Conflitos.Count</span>
+                            }
+                            else { <span>0</span> }
+                        </td>
+                    </tr>
+                }
+                @if (Model.Count == 0) { <tr><td colspan="7" class="text-muted text-center py-3">Não há operadores.</td></tr> }
+            </tbody>
+        </table>
+        </div>
+    </div>
+    @if (Model.Any(l => l.Conflitos.Count > 0))
+    {
+        <p class="small text-muted"><i class="bi bi-exclamation-triangle"></i> Conflitos: o ID de viagem já existe no plano de @ano. Essas circulações ficam como estão.</p>
+    }
+    <button type="submit" class="btn btn-primary" id="btGerar"><i class="bi bi-journal-plus"></i> Gerar plano e associar <span id="resumo"></span></button>
+</form>
+
+@section Scripts {
+    <script>
+        (function () {
+            const caixas = [...document.querySelectorAll('.titular:not(:disabled)')];
+            const todos = document.getElementById('todos'), botao = document.getElementById('btGerar'), resumo = document.getElementById('resumo');
+            const totais = () => {
+                const sel = caixas.filter(c => c.checked);
+                return { planos: sel.length, circulacoes: sel.reduce((s, c) => s + Number(c.dataset.total), 0) };
+            };
+            function atualizar() {
+                const t = totais();
+                botao.disabled = t.planos === 0;
+                resumo.textContent = t.planos ? `(${t.planos} operador(es), ${t.circulacoes} circulação(ões))` : '';
+                todos.checked = caixas.length > 0 && t.planos === caixas.length;
+                todos.disabled = caixas.length === 0;
+            }
+            caixas.forEach(c => c.addEventListener('change', atualizar));
+            todos.addEventListener('change', () => { caixas.forEach(c => c.checked = todos.checked); atualizar(); });
+            document.getElementById('formGerar').addEventListener('submit', e => {
+                const t = totais();
+                if (!confirm(`Gerar o plano de @ano de ${t.planos} operador(es) e associar ${t.circulacoes} circulação(ões)?`)) { e.preventDefault(); return; }
+                botao.disabled = true;
+            });
+            atualizar();
+        })();
+    </script>
+}

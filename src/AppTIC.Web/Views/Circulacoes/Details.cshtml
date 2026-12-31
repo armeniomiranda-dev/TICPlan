@@ -21,6 +21,10 @@
     var diasSemana = new[] { (1, "Seg"), (2, "Ter"), (3, "Qua"), (4, "Qui"), (5, "Sex"), (6, "Sáb"), (0, "Dom") };
     // Só o Admin edita; os utilizadores do operador fazem pedidos de alteração.
     var podeEditar = User.IsInRole(Roles.Admin);
+    // Calendário anual, aberto no ano do plano; mostra também os dias do mesmo serviço nos planos de outros anos.
+    var outrosAnos = (List<Circulacao>)ViewBag.OutrosAnos;
+    var planosServico = outrosAnos.Append(Model).Where(c => c.PlanoOperacao is not null).OrderBy(c => c.PlanoOperacao!.Ano).ToList();
+    var anoCalendario = Model.PlanoOperacao?.Ano ?? primeiroDia?.Year ?? hoje.Year;
     var pedidos = (List<PedidoAlteracao>)ViewBag.Pedidos;
 }
 <div class="page-header">
@@ -157,10 +161,21 @@
     <div class="col-xl-8">
         <div class="card h-100">
             <div class="card-header d-flex justify-content-between align-items-center">
-                <span><i class="bi bi-calendar-check"></i> Calendário @if (podeEditar) { <span class="text-muted small">(clique num dia para marcar/desmarcar; é pedida confirmação)</span> }</span>
+                <span><i class="bi bi-calendar-check"></i> Calendário anual
+                    @if (podeEditar) { <span class="text-muted small">(clique num dia para marcar/desmarcar; é pedida confirmação)</span> }</span>
                 <span class="badge text-bg-success" id="totalDias"></span>
             </div>
             <div class="card-body">
+                <div class="small mb-3">
+                    <span class="text-muted">Planos de operação:</span>
+                    @foreach (var c in planosServico)
+                    {
+                        if (c.Id == Model.Id) { <strong class="ms-1">@c.PlanoOperacao!.Codigo</strong> }
+                        else { <a class="ms-1" asp-action="Details" asp-route-id="@c.Id" title="Abrir a circulação no plano de @c.PlanoOperacao!.Ano (horas e percurso desse ano)">@c.PlanoOperacao!.Codigo</a> }
+                    }
+                    @if (planosServico.Count == 0) { <span>nenhum</span> }
+                    @if (podeEditar) { <div class="text-muted">Ao marcar dias, a circulação fica no plano do ano desses dias; se o plano não existir, é criado.</div> }
+                </div>
                 @if (podeEditar)
                 {
                 <div class="row g-2 align-items-end mb-3">
@@ -237,13 +252,16 @@
     <script>
         const circulacaoId = @Model.Id;
         const podeEditar = @Json.Serialize(podeEditar);
+        const planosServico = @Json.Serialize(planosServico.Select(c => c.PlanoOperacaoId).Order());
         let calendar;
         const diasMarcados = new Set();
 
         document.addEventListener('DOMContentLoaded', function () {
             calendar = new FullCalendar.Calendar(document.getElementById('calendarioCirculacao'), {
                 locale: 'pt',
-                initialView: 'dayGridMonth',
+                initialView: 'multiMonthYear',
+                initialDate: '@(anoCalendario == hoje.Year ? hoje.ToString("yyyy-MM-dd") : $"{anoCalendario}-01-01")',
+                multiMonthMinWidth: 220,
                 height: 'auto',
                 headerToolbar: { left: 'prev,next today', center: 'title', right: 'multiMonthYear,dayGridMonth' },
                 events: function (info, success, failure) {
@@ -272,6 +290,8 @@
                 const r = await appTic.postJson(`@Url.Action("DefinirDias")/${circulacaoId}`,
                     { Inicio: inicio, Fim: fim, DiasSemana: diasSemana, Realiza: realiza });
                 document.getElementById('totalDias').textContent = `${r.total} dia(s)`;
+                // Passou a pertencer a outro plano (talvez criado agora): atualiza a página.
+                if (r.planos.join() !== planosServico.join()) { location.reload(); return; }
                 diasMarcados.clear();
                 calendar.refetchEvents();
             } catch (e) { alert('Erro: ' + e.message); }

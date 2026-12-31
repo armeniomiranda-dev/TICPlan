@@ -197,11 +197,11 @@ public class ExcelImportTests : IDisposable
         var servico = new ExcelImportService(db, gtfsOpcoes, new SemRegisto(), new NumeracaoService(db, new Admin()), planos);
         var dados = ExcelPlaneamento.Ler(Ficheiro("plano.xlsx"));
 
-        var previsto = await servico.PreverAsync(lote, dados, new DestinoPlano(ModoPlano.Substituir, 2026, null));
+        var previsto = await servico.PreverAsync(lote, dados, ModoPlano.Substituir);
         Assert.Equal((1, 3, 4, 0, 0), (previsto.OperadoresNovos, previsto.ParagensNovas, previsto.Novas, previsto.Atualizar, previsto.EmConflito));
 
         // Primeira aplicação: o operador da folha ainda não tem plano em 2026 → cria TIC-2026-<operador>-001.
-        var r = await servico.AplicarAsync(lote, dados, removerAusentes: true, new DestinoPlano(ModoPlano.Substituir, 2026, null));
+        var r = await servico.AplicarAsync(lote, dados, removerAusentes: true, ModoPlano.Substituir);
         Assert.Equal((1, 3, 4, 0, 0, 7), (r.OperadoresNovos, r.ParagensNovas, r.CirculacoesNovas, r.CirculacoesAtualizadas, r.Ignoradas, r.Dias));
         Assert.Equal((ImportacaoEstado.Aplicada, 1, 4), (lote.Estado, lote.Aplicacoes, lote.NumCirculacoes));
         var plano = await db.PlanosOperacao.SingleAsync();
@@ -226,10 +226,10 @@ public class ExcelImportTests : IDisposable
         db.ChangeTracker.Clear(); // como num pedido novo: sem as entidades lidas nas verificações acima
         lote = await db.Importacoes.SingleAsync();
         var revisao = ExcelPlaneamento.Ler(Ficheiro("plano_rev2.xlsx", comSegunda: false));
-        var previsto2 = await servico.PreverAsync(lote, revisao, new DestinoPlano(ModoPlano.Substituir, 2026, null));
+        var previsto2 = await servico.PreverAsync(lote, revisao, ModoPlano.Substituir);
         Assert.Equal((0, 0, 0, 3, 1), (previsto2.OperadoresNovos, previsto2.ParagensNovas, previsto2.Novas, previsto2.Atualizar, previsto2.Ausentes));
         // Reaplicação: fica no plano da importação (o destino pedido é ignorado).
-        var r2 = await servico.AplicarAsync(lote, revisao, removerAusentes: true, new DestinoPlano(ModoPlano.Substituir, 2026, null));
+        var r2 = await servico.AplicarAsync(lote, revisao, removerAusentes: true, ModoPlano.Substituir);
         Assert.Equal(1, await db.PlanosOperacao.CountAsync());
         Assert.Equal((0, 3, 1, 6), (r2.CirculacoesNovas, r2.CirculacoesAtualizadas, r2.Removidas, r2.Dias));
         db.ChangeTracker.Clear();
@@ -304,6 +304,92 @@ public class ExcelImportTests : IDisposable
         Assert.Equal(2, (await planos.EmVigorAsync(2026)).Count);
     }
 
+    /// <summary>As datas determinam os planos: folha com dias em 2026 e 2027 cria os dois planos.</summary>
+    [Fact]
+    public async Task ExcelComDiasEmDoisAnosCriaUmPlanoPorAno()
+    {
+        await using var conexao = new SqliteConnection("Data Source=:memory:");
+        await conexao.OpenAsync();
+        var opcoes = new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(conexao).UseSnakeCaseNamingConvention().Options;
+        await using var db = new ApplicationDbContext(opcoes, new Admin());
+        await db.Database.EnsureCreatedAsync();
+        db.Users.Add(new ApplicationUser { Id = "admin", UserName = "admin" });
+        var lote = new Importacao { OwnerId = "admin", Origem = ImportacaoOrigem.Excel, Nome = "v1" };
+        db.Importacoes.Add(lote);
+        await db.SaveChangesAsync();
+        var gtfsOpcoes = Options.Create(new GtfsOptions { StoragePath = _pasta, ParagensTicPorOmissao = ["100"] });
+        var planos = new PlanoOperacaoService(db, new ImportacaoService(db, gtfsOpcoes, null!, new SemRegisto()), new Admin(), new SemRegisto());
+        var servico = new ExcelImportService(db, gtfsOpcoes, new SemRegisto(), new NumeracaoService(db, new Admin()), planos);
+        var dados = ExcelPlaneamento.Ler(Ficheiro("plano.xlsx"));
+        dados.Circulacoes.Single(c => c.ViagemId == "008-01").Dias.Add(new DateOnly(2027, 1, 2));
+        dados.Fim = new DateOnly(2027, 1, 2);
+
+        Assert.Equal(5, (await servico.PreverAsync(lote, dados, ModoPlano.ImportarNoSelecionado)).Novas);
+        var r = await servico.AplicarAsync(lote, dados, true, ModoPlano.ImportarNoSelecionado);
+        Assert.Equal((5, 0, 8), (r.CirculacoesNovas, r.CirculacoesAtualizadas, r.Dias));
+        Assert.Equal("2026–2027", lote.AnosPlano);
+        db.ChangeTracker.Clear();
+        Assert.Equal([2026, 2027], await db.PlanosOperacao.Select(p => p.Ano).OrderBy(a => a).ToListAsync());
+        var c2027 = await db.Circulacoes.Include(c => c.Dias).Include(c => c.HorariosTic).SingleAsync(c => c.PlanoOperacao!.Ano == 2027);
+        Assert.Equal(("008-01", new DateOnly(2027, 1, 2)), (c2027.ViagemId, Assert.Single(c2027.Dias).Data));
+        Assert.False(await db.CirculacaoDias.AnyAsync(d => d.Data.Year != d.Circulacao!.PlanoOperacao!.Ano));
+
+        // Voltar a aplicar atualiza as mesmas; sem o dia de 2027 e só com 2026 na folha, a de 2027 não é tocada.
+        db.ChangeTracker.Clear();
+        lote = await db.Importacoes.SingleAsync();
+        r = await servico.AplicarAsync(lote, dados, true, ModoPlano.ImportarNoSelecionado);
+        Assert.Equal((0, 5, 0), (r.CirculacoesNovas, r.CirculacoesAtualizadas, r.Removidas));
+        db.ChangeTracker.Clear();
+        lote = await db.Importacoes.SingleAsync();
+        r = await servico.AplicarAsync(lote, ExcelPlaneamento.Ler(Ficheiro("plano2026.xlsx")), true, ModoPlano.ImportarNoSelecionado);
+        Assert.Equal((0, 4, 0), (r.CirculacoesNovas, r.CirculacoesAtualizadas, r.Removidas));
+        Assert.Equal(2, await db.PlanosOperacao.CountAsync());
+    }
+
+    /// <summary>Marcar dias no calendário associa a circulação ao plano do ano, criado se não existir.</summary>
+    [Fact]
+    public async Task CalendarioAssociaECriaOPlanoDoAno()
+    {
+        await using var conexao = new SqliteConnection("Data Source=:memory:");
+        await conexao.OpenAsync();
+        var opcoes = new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(conexao).UseSnakeCaseNamingConvention().Options;
+        await using var db = new ApplicationDbContext(opcoes, new Admin());
+        await db.Database.EnsureCreatedAsync();
+        db.Users.Add(new ApplicationUser { Id = "admin", UserName = "admin" });
+        var op = new Operador { Nif = "B", Designacao = "Operador", OwnerId = "admin" };
+        var nova = new Circulacao { ViagemId = "V1", OwnerId = "admin", Operador = op, IdTic = "8001", Partida = new TimeOnly(8, 0) };
+        // Antiga sem plano, com dias nos dois anos.
+        var antiga = new Circulacao { ViagemId = "V2", OwnerId = "admin", Operador = op,
+            Dias = [new() { Data = new(2026, 12, 30) }, new() { Data = new(2027, 1, 5) }] };
+        db.Circulacoes.AddRange(nova, antiga);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var gtfsOpcoes = Options.Create(new GtfsOptions { StoragePath = _pasta });
+        var planos = new PlanoOperacaoService(db, new ImportacaoService(db, gtfsOpcoes, null!, new SemRegisto()), new Admin(), new SemRegisto());
+        var geracao = new GeracaoPlanoService(db, planos, new SemRegisto());
+        async Task<List<(int? Ano, string Dias)>> Estado(string viagem) =>
+            (await db.Circulacoes.AsNoTracking().Include(c => c.Dias).Include(c => c.PlanoOperacao).Where(c => c.ViagemId == viagem).ToListAsync())
+            .Select(c => (c.PlanoOperacao?.Ano, string.Join(",", c.Dias.Select(d => d.Data).Order().Select(d => d.ToString("yyyyMMdd"))))).OrderBy(x => x.Ano).ToList();
+
+        // Dias em dois anos: os dois planos são criados e a circulação fica em ambos.
+        nova = await db.Circulacoes.SingleAsync(c => c.ViagemId == "V1");
+        await geracao.MarcarDiasAsync(nova, [new(2026, 12, 31), new(2027, 1, 1)]);
+        Assert.Equal([(2026, "20261231"), (2027, "20270101")], await Estado("V1"));
+        Assert.All(await db.Circulacoes.Where(c => c.ViagemId == "V1").ToListAsync(), c => Assert.Equal("8001", c.IdTic));
+        // Repetir não duplica; desmarcar chega a todos os anos.
+        await geracao.MarcarDiasAsync(nova, [new(2027, 1, 1), new(2027, 1, 2)]);
+        Assert.Equal([(2026, "20261231"), (2027, "20270101,20270102")], await Estado("V1"));
+        await geracao.DesmarcarDiasAsync(nova, [new(2026, 12, 31), new(2027, 1, 1)]);
+        Assert.Equal([(2026, ""), (2027, "20270102")], await Estado("V1"));
+
+        // A antiga: marcar em 2026 leva os dias de 2026 para o plano e deixa os de 2027 como estavam.
+        db.ChangeTracker.Clear();
+        antiga = await db.Circulacoes.SingleAsync(c => c.ViagemId == "V2");
+        await geracao.MarcarDiasAsync(antiga, [new(2026, 12, 31)]);
+        Assert.Equal([(null, "20270105"), (2026, "20261230,20261231")], await Estado("V2"));
+        Assert.Equal(2, await db.PlanosOperacao.CountAsync());
+    }
+
     [Fact]
     public async Task SubstituirIncrementaONumeroDoPlano()
     {
@@ -323,8 +409,8 @@ public class ExcelImportTests : IDisposable
         var lote2 = new Importacao { OwnerId = "admin", Origem = ImportacaoOrigem.Excel, Nome = "v2" };
         db.Importacoes.AddRange(lote1, lote2);
         await db.SaveChangesAsync();
-        await servico.AplicarAsync(lote1, dados, false, new DestinoPlano(ModoPlano.Substituir, 2026, null));
-        await servico.AplicarAsync(lote2, dados, false, new DestinoPlano(ModoPlano.Substituir, 2026, null));
+        await servico.AplicarAsync(lote1, dados, false, ModoPlano.Substituir);
+        await servico.AplicarAsync(lote2, dados, false, ModoPlano.Substituir);
         db.ChangeTracker.Clear();
 
         var lista = await db.PlanosOperacao.OrderBy(p => p.Numero).ToListAsync();
@@ -340,7 +426,7 @@ public class ExcelImportTests : IDisposable
         var lote3 = new Importacao { OwnerId = "admin", Origem = ImportacaoOrigem.Excel, Nome = "v3" };
         db.Importacoes.Add(lote3);
         await db.SaveChangesAsync();
-        var r = await servico.AplicarAsync(lote3, dados, false, new DestinoPlano(ModoPlano.ImportarNoSelecionado, 2026, null));
+        var r = await servico.AplicarAsync(lote3, dados, false, ModoPlano.ImportarNoSelecionado);
         Assert.Equal((0, 4), (r.CirculacoesNovas, r.CirculacoesAtualizadas));
         Assert.Equal(2, await db.PlanosOperacao.CountAsync());
     }

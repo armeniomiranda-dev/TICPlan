@@ -11,7 +11,7 @@ using Microsoft.EntityFrameworkCore;
 namespace AppTIC.Web.Controllers;
 
 public class CirculacoesController(ApplicationDbContext db, ICurrentUser currentUser, IActivityLog log, GtfsFeedService gtfs, PlanoOperacaoService planos,
-    NumeracaoService numeracao) : Controller
+    NumeracaoService numeracao, GeracaoPlanoService geracao) : Controller
 {
     public async Task<IActionResult> Index(int? operadorId = null, int? importacaoId = null, int? planoId = null, int? anoPlano = null)
     {
@@ -94,17 +94,21 @@ public class CirculacoesController(ApplicationDbContext db, ICurrentUser current
         foreach (var (field, paragemId) in new[] { (nameof(Circulacao.OrigemId), model.OrigemId), (nameof(Circulacao.DestinoId), model.DestinoId) })
             if (paragemId is not null && !await db.Paragens.AnyAsync(p => p.Id == paragemId && p.OwnerId == ownerId))
                 ModelState.AddModelError(field, "Paragem inválida.");
-        // Plano de operação: a circulação manual fica no plano em vigor do operador (ou do grupo) no ano atual;
-        // ao mudar de operador, passa para o plano do novo operador no mesmo ano.
+        // Plano de operação: uma circulação nova fica sem plano até se marcarem dias no calendário (o ano dos dias é que
+        // determina o plano); ao mudar de operador, passa para o plano do novo operador no mesmo ano.
         var plano = entity.PlanoOperacaoId;
-        if (model.OperadorId != 0 && (model.Id == 0 || model.OperadorId != entity.OperadorId))
+        int? anoOutroOperador = null;
+        if (model.Id != 0 && model.OperadorId != entity.OperadorId && plano is { } atual
+            && await db.PlanosOperacao.FindAsync(atual) is { } planoAtual && ModelState.IsValid)
         {
-            var anoPlano = entity.PlanoOperacaoId is { } atual
-                ? (await db.PlanosOperacao.FindAsync(atual))?.Ano : null;
-            plano = await planos.PlanoParaCirculacaoManualAsync(model.OperadorId,
-                anoPlano is { } a ? new DateOnly(a, 1, 1) : null);
+            anoOutroOperador = planoAtual.Ano;
+            plano = (await planos.EmVigorDoTitularAsync(planoAtual.Ano, await planos.TitularAsync(model.OperadorId)))?.Id;
         }
-        if (await db.Circulacoes.AnyAsync(c => c.Id != model.Id && c.OwnerId == ownerId && c.ViagemId == model.ViagemId && c.PlanoOperacaoId == plano))
+        var viagemId = model.ViagemId?.Trim();
+        if (model.Id == 0 && await db.Circulacoes.AnyAsync(c => c.OwnerId == ownerId && c.ViagemId == viagemId))
+            ModelState.AddModelError(nameof(Circulacao.ViagemId), "Já existe uma circulação com este ID de viagem. Para outro ano, marque os dias no calendário dessa circulação.");
+        else if (model.Id != 0 && (plano is not null || anoOutroOperador is null)
+            && await db.Circulacoes.AnyAsync(c => c.Id != model.Id && c.OwnerId == ownerId && c.ViagemId == viagemId && c.PlanoOperacaoId == plano))
             ModelState.AddModelError(nameof(Circulacao.ViagemId), "Já existe uma circulação com este ID de viagem.");
         if (model.Id == 0 && model.Chegada is null && model.Partida is null)
             ModelState.AddModelError(nameof(Circulacao.Partida), "Indique a chegada e/ou a partida do TIC.");
@@ -117,6 +121,8 @@ public class CirculacoesController(ApplicationDbContext db, ICurrentUser current
             return View("Form", model);
         }
 
+        if (anoOutroOperador is { } anoPlano)
+            plano = (await planos.GarantirAsync(anoPlano, model.OperadorId, $"mudança de operador da circulação {entity.ViagemId}")).Id;
         entity.OperadorId = model.OperadorId;
         entity.PlanoOperacaoId = plano;
         entity.LinhaId = model.LinhaId;
@@ -126,7 +132,7 @@ public class CirculacoesController(ApplicationDbContext db, ICurrentUser current
         entity.Autorizacao = model.Autorizacao;
         entity.AutorizacaoValidade = model.AutorizacaoValidade;
         entity.DeclaracaoCapacidade = model.DeclaracaoCapacidade;
-        entity.ViagemId = model.ViagemId.Trim();
+        entity.ViagemId = viagemId!;
         var operador = await db.Operadores.FirstAsync(o => o.Id == model.OperadorId);
         // O ID TIC não é editável: numa nova circulação é o seguinte da numeração do operador (ou do grupo).
         if (model.Id == 0) entity.IdTic = await numeracao.ProximoIdTicAsync(operador);
@@ -177,7 +183,7 @@ public class CirculacoesController(ApplicationDbContext db, ICurrentUser current
             .Include(x => x.Operador).Include(x => x.Origem).Include(x => x.Destino)
             .Include(x => x.Percurso.OrderBy(p => p.Sequencia)).ThenInclude(p => p.Paragem)
             .Include(x => x.HorariosTic.OrderByDescending(h => h.DataInicio))
-            .Include(x => x.GtfsFeed).Include(x => x.Declaracao)
+            .Include(x => x.GtfsFeed).Include(x => x.Declaracao).Include(x => x.PlanoOperacao)
             .FirstOrDefaultAsync(x => x.Id == id);
         if (c is null) return NotFound();
         var tic = gtfs.ParagensTic(c.Operador).ToHashSet(StringComparer.Ordinal);
@@ -188,6 +194,9 @@ public class CirculacoesController(ApplicationDbContext db, ICurrentUser current
         ViewBag.InicioPercurso = c.Percurso.FindIndex(p => tic.Contains(p.Paragem!.Codigo));
         ViewBag.PrimeiroDia = await db.CirculacaoDias.Where(d => d.CirculacaoId == id).MinAsync(d => (DateOnly?)d.Data);
         ViewBag.UltimoDia = await db.CirculacaoDias.Where(d => d.CirculacaoId == id).MaxAsync(d => (DateOnly?)d.Data);
+        // O mesmo serviço nos planos de outros anos: o calendário mostra-os todos.
+        ViewBag.OutrosAnos = await geracao.MesmoServico(c).Where(x => x.Id != id).Include(x => x.PlanoOperacao)
+            .OrderBy(x => x.PlanoOperacao!.Ano).ToListAsync();
         ViewBag.Pedidos = await db.PedidosAlteracao.Where(p => p.CirculacaoId == id).OrderByDescending(p => p.CriadoEm)
             .Include(p => p.PedidoPor).ToListAsync();
         return View(c);
@@ -208,7 +217,7 @@ public class CirculacoesController(ApplicationDbContext db, ICurrentUser current
         if (req.Chegada is null && req.Partida is null)
             return BadRequest("Indique a chegada e/ou a partida do TIC.");
 
-        HorariosTic.Definir(c, req.Inicio, req.Fim, Minuto(req.Chegada), Minuto(req.Partida), OrigemHorario.Manual, DateOnly.FromDateTime(DateTime.Today));
+        await geracao.DefinirHorarioAsync(c, req.Inicio, req.Fim, Minuto(req.Chegada), Minuto(req.Partida), DateOnly.FromDateTime(DateTime.Today));
         var d = await numeracao.NovaVersaoAsync(c, $"Horário de {c.ViagemId} de {req.Inicio:dd/MM/yyyy} a {req.Fim:dd/MM/yyyy}.");
         await db.SaveChangesAsync();
         await log.LogAsync(CategoriaRegisto.Dados, "Horário TIC",
@@ -257,20 +266,26 @@ public class CirculacoesController(ApplicationDbContext db, ICurrentUser current
 
     // ---- Calendário ----
 
-    /// <summary>Eventos FullCalendar (fundo) para os dias em que a circulação se realiza.</summary>
+    /// <summary>Eventos FullCalendar (fundo) para os dias em que a circulação se realiza, em todos os planos (anos) do serviço.</summary>
     [HttpGet]
     public async Task<IActionResult> Dias(int id, DateTime start, DateTime end)
     {
+        var c = await db.Circulacoes.FindAsync(id);
+        if (c is null) return NotFound();
+        var ids = await geracao.MesmoServico(c).Select(x => x.Id).ToListAsync();
         var (from, to) = (DateOnly.FromDateTime(start), DateOnly.FromDateTime(end));
         var dias = await db.CirculacaoDias
-            .Where(d => d.CirculacaoId == id && d.Data >= from && d.Data < to)
-            .Select(d => d.Data).ToListAsync();
+            .Where(d => ids.Contains(d.CirculacaoId) && d.Data >= from && d.Data < to)
+            .Select(d => d.Data).Distinct().ToListAsync();
         return Json(dias.Select(d => new { start = d.ToString("yyyy-MM-dd"), display = "background", color = "#198754" }));
     }
 
     public record DiasRequest(DateOnly Inicio, DateOnly Fim, int[]? DiasSemana, bool Realiza);
 
-    /// <summary>Marca ou desmarca dias num intervalo (opcionalmente só alguns dias da semana; 0 = domingo).</summary>
+    /// <summary>
+    /// Marca ou desmarca dias num intervalo (opcionalmente só alguns dias da semana; 0 = domingo). Ao marcar, a circulação
+    /// fica associada ao plano de operação do ano desses dias, que é criado se não existir.
+    /// </summary>
     [HttpPost, ValidateAntiForgeryToken, Authorize(Roles = Roles.Admin)]
     public async Task<IActionResult> DefinirDias(int id, [FromBody] DiasRequest req)
     {
@@ -284,24 +299,25 @@ public class CirculacoesController(ApplicationDbContext db, ICurrentUser current
             .Where(d => req.DiasSemana is not { Length: > 0 } || req.DiasSemana.Contains((int)d.DayOfWeek))
             .ToList();
 
-        var existentes = await db.CirculacaoDias
-            .Where(d => d.CirculacaoId == id && d.Data >= req.Inicio && d.Data <= req.Fim)
-            .ToListAsync();
-        var existentesSet = existentes.Select(d => d.Data).ToHashSet();
-
-        if (req.Realiza)
-            db.CirculacaoDias.AddRange(dias.Where(d => !existentesSet.Contains(d)).Select(d => new CirculacaoDia { CirculacaoId = id, Data = d }));
-        else
+        try
         {
-            var remover = dias.ToHashSet();
-            db.CirculacaoDias.RemoveRange(existentes.Where(d => remover.Contains(d.Data)));
+            if (req.Realiza) await geracao.MarcarDiasAsync(c, dias);
+            else await geracao.DesmarcarDiasAsync(c, dias);
         }
-        await db.SaveChangesAsync();
+        catch (InvalidDataException ex)
+        {
+            return BadRequest(ex.Message);
+        }
 
         await log.LogAsync(CategoriaRegisto.Dados, "Calendário",
             $"Circulação {c.ViagemId}: {(req.Realiza ? "marcados" : "desmarcados")} {dias.Count} dia(s) entre {req.Inicio:dd/MM/yyyy} e {req.Fim:dd/MM/yyyy}.",
             ownerId: c.OwnerId);
-        return Json(new { total = await db.CirculacaoDias.CountAsync(d => d.CirculacaoId == id) });
+        var servico = geracao.MesmoServico(c);
+        return Json(new
+        {
+            total = await db.CirculacaoDias.CountAsync(d => servico.Any(x => x.Id == d.CirculacaoId)),
+            planos = await servico.Where(x => x.PlanoOperacaoId != null).Select(x => x.PlanoOperacaoId).OrderBy(x => x).ToListAsync()
+        });
     }
 
     // ---- Percurso ----

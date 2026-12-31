@@ -1,8 +1,6 @@
-using System.Globalization;
 using System.IO.Compression;
 using System.Text;
 using CsvHelper;
-using CsvHelper.Configuration;
 
 namespace AppTIC.Web.Services;
 
@@ -18,13 +16,6 @@ public record GtfsTicResult(
 /// </summary>
 public static class GtfsTicFilter
 {
-    private static readonly CsvConfiguration CsvConfig = new(CultureInfo.InvariantCulture)
-    {
-        BadDataFound = null,
-        MissingFieldFound = null,
-        DetectColumnCountChanges = false
-    };
-
     public static GtfsTicResult Filter(string inputZip, string outputZip, IReadOnlyCollection<string> ticStopIds)
     {
         var ticIds = ticStopIds.ToHashSet(StringComparer.Ordinal);
@@ -123,50 +114,51 @@ public static class GtfsTicFilter
         if (!string.IsNullOrEmpty(value)) set.Add(value);
     }
 
-    internal sealed class Row(Dictionary<string, int> header, string[] fields)
+    /// <summary>Registo atual do leitor; só é válido durante a chamada que o recebe.</summary>
+    internal sealed class Row(Dictionary<string, int> header, CsvReader csv)
     {
         public string? Get(string column) =>
-            header.TryGetValue(column, out var i) && i < fields.Length ? fields[i].Trim() : null;
+            header.TryGetValue(column, out var i) && i < csv.FieldCount ? csv.GetString(i).Trim() : null;
+
+        /// <summary>Texto original do registo, sem a mudança de linha.</summary>
+        public string Original => Encoding.UTF8.GetString(csv.RawRecord);
     }
 
-    internal static void ForEachRow(ZipArchiveEntry entry, Action<Row> action) =>
-        Read(entry, (_, row, _) => action(row));
+    internal static void ForEachRow(ZipArchiveEntry entry, Action<Row> action) => Read(entry, null, action);
 
     private static int Copy(ZipArchiveEntry entry, ZipArchive output, Func<Row, bool> keep, Action<Row>? onKept = null)
     {
         var kept = 0;
+        var fimDeLinha = GtfsCsv.MudancaDeLinha(entry);
         using var writer = new StreamWriter(output.CreateEntry(entry.Name, CompressionLevel.Optimal).Open(), new UTF8Encoding(false));
-        Read(entry, headerRaw => writer.Write(EnsureNewLine(headerRaw)), (raw, row, _) =>
+        void Escrever(string original)
+        {
+            writer.Write(original);
+            if (!original.EndsWith('\n')) writer.Write(fimDeLinha); // só acaba em \n se ficaram aspas por fechar
+        }
+        Read(entry, Escrever, row =>
         {
             if (!keep(row)) return;
-            writer.Write(EnsureNewLine(raw));
+            Escrever(row.Original);
             onKept?.Invoke(row);
             kept++;
         });
         return kept;
     }
 
-    private static void Read(ZipArchiveEntry entry, Action<string, Row, int> action) => Read(entry, null, action);
-
-    /// <summary>Lê um ficheiro CSV do zip; dá o texto original de cada registo para poder ser copiado sem alterações.</summary>
-    private static void Read(ZipArchiveEntry entry, Action<string>? onHeader, Action<string, Row, int> action)
+    /// <summary>Lê um ficheiro CSV do zip; cada registo dá também o texto original, para poder ser copiado sem alterações.</summary>
+    private static void Read(ZipArchiveEntry entry, Action<string>? onHeader, Action<Row> action)
     {
-        using var reader = new StreamReader(entry.Open(), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-        using var parser = new CsvParser(reader, CsvConfig);
-        if (!parser.Read()) return;
-        var header = parser.Record!
-            .Select((name, i) => (name: name.Trim().TrimStart('﻿'), i))
+        using var csv = GtfsCsv.Abrir(entry);
+        if (!csv.Read()) return;
+        var header = GtfsCsv.Cabecalho(csv).Select((name, i) => (name, i))
             .GroupBy(x => x.name).ToDictionary(g => g.Key, g => g.First().i, StringComparer.OrdinalIgnoreCase);
-        onHeader?.Invoke(parser.RawRecord.TrimStart('﻿'));
-        var n = 0;
-        while (parser.Read())
+        var row = new Row(header, csv);
+        onHeader?.Invoke(row.Original.TrimStart('\uFEFF'));
+        while (csv.Read())
         {
-            var record = parser.Record!;
-            if (record.Length == 1 && string.IsNullOrWhiteSpace(record[0])) continue;
-            action(parser.RawRecord, new Row(header, record), n++);
+            if (GtfsCsv.LinhaEmBranco(csv)) continue;
+            action(row);
         }
     }
-
-    private static string EnsureNewLine(string raw) =>
-        raw.EndsWith('\n') ? raw : raw + "\r\n";
 }

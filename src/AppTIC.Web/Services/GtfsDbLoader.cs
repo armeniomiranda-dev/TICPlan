@@ -2,8 +2,6 @@ using System.Globalization;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
-using CsvHelper;
-using CsvHelper.Configuration;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
@@ -18,13 +16,6 @@ public record GtfsDbResultado(IReadOnlyDictionary<string, long> Linhas, int Shap
 /// </summary>
 public class GtfsDbLoader(AppTIC.Web.Data.ApplicationDbContext db)
 {
-    private static readonly CsvConfiguration CsvConfig = new(CultureInfo.InvariantCulture)
-    {
-        BadDataFound = null,
-        MissingFieldFound = null,
-        DetectColumnCountChanges = false
-    };
-
     /// <summary>Colunas que no GTFS podem vir vazias mas na tabela são NOT NULL DEFAULT '' (ex. agency_id com uma só agência).</summary>
     private static readonly Dictionary<string, string> VazioComoTexto = new() { ["agency"] = "agency_id" };
 
@@ -102,10 +93,9 @@ public class GtfsDbLoader(AppTIC.Web.Data.ApplicationDbContext db)
     private static async Task<long> Copiar(NpgsqlConnection conn, int feedId, string tabela, HashSet<string> colunasTabela,
         ZipArchiveEntry entry, List<string> ignorados, CancellationToken ct)
     {
-        using var reader = new StreamReader(entry.Open(), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-        using var parser = new CsvParser(reader, CsvConfig);
-        if (!parser.Read()) return 0;
-        var header = parser.Record!.Select(h => h.Trim().TrimStart('﻿')).ToArray();
+        using var csv = GtfsCsv.Abrir(entry);
+        if (!csv.Read()) return 0;
+        var header = GtfsCsv.Cabecalho(csv);
         var indices = header.Select((h, i) => (h, i)).Where(x => colunasTabela.Contains(x.h))
             .GroupBy(x => x.h, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
         foreach (var extra in header.Where(h => h.Length > 0 && !colunasTabela.Contains(h)))
@@ -118,15 +108,14 @@ public class GtfsDbLoader(AppTIC.Web.Data.ApplicationDbContext db)
         await using (var writer = await conn.BeginTextImportAsync($"COPY gtfs.{tabela} (feed_id, {cols}) FROM STDIN (FORMAT csv)", ct))
         {
             var sb = new StringBuilder();
-            while (parser.Read())
+            while (csv.Read())
             {
-                var record = parser.Record!;
-                if (record.Length == 1 && string.IsNullOrWhiteSpace(record[0])) continue;
+                if (GtfsCsv.LinhaEmBranco(csv)) continue;
                 sb.Clear().Append(feedId.ToString(CultureInfo.InvariantCulture));
                 foreach (var (h, i) in indices)
                 {
                     sb.Append(',');
-                    var v = i < record.Length ? record[i].Trim() : "";
+                    var v = csv.GetString(i).Trim();
                     if (v.Length == 0 && !string.Equals(h, vazioComoTexto, StringComparison.OrdinalIgnoreCase)) continue; // NULL
                     sb.Append('"').Append(v.Replace("\"", "\"\"")).Append('"');
                 }

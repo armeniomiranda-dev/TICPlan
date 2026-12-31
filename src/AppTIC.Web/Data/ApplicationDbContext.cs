@@ -115,6 +115,7 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
         b.Entity<Importacao>(e =>
         {
             e.ToTable("importacoes");
+            e.Ignore(x => x.AnosPlano);
             e.Property(x => x.Origem).HasConversion<string>().HasMaxLength(10);
             e.Property(x => x.Estado).HasConversion<string>().HasMaxLength(20);
             e.HasOne(x => x.GtfsFeed).WithMany().HasForeignKey(x => x.GtfsFeedId).OnDelete(DeleteBehavior.SetNull);

@@ -27,6 +27,60 @@ public class PlanoOperacaoTests
     }
 
     [Fact]
+    public void GerarPlanoAssociaSeparaEAssinalaConflitos()
+    {
+        var d = GeracaoPlanoService.Distribuir(
+        [
+            new CandidataPlano(1, "a", "V1", null, false),
+            new CandidataPlano(2, "a", "V2", null, true),
+            new CandidataPlano(3, "a", "V3", null, false),
+            new CandidataPlano(4, "a", "V4", 9, true),
+            new CandidataPlano(5, "a", "V4", null, false),
+            new CandidataPlano(6, "b", "V3", null, false)
+        ], [("a", "V3")]);
+        // V3 do login "a" já está no plano; V4 sem plano tem prioridade sobre a de outro plano.
+        Assert.Equal([1, 5, 6], d.Associar);
+        Assert.Equal([2], d.Separar);
+        Assert.Equal([3, 4], d.Conflitos.Select(c => c.Id));
+    }
+
+    [Fact]
+    public void CopiaParaOAnoSoLevaDiasEHorasDoAno()
+    {
+        var c = new Circulacao
+        {
+            Id = 5, OwnerId = "a", OperadorId = 1, ViagemId = "V1", IdTic = "1001",
+            Dias = [new() { Data = new(2026, 12, 31) }, new() { Data = new(2027, 1, 1) }, new() { Data = new(2027, 1, 2) }],
+            Percurso = [new() { Sequencia = 1, ParagemId = 3 }],
+            HorariosTic = [new() { DataInicio = new(2026, 12, 1), DataFim = new(2027, 1, 31), Partida = new(10, 0) },
+                new() { DataInicio = new(2026, 1, 1), DataFim = new(2026, 11, 30), Partida = new(9, 0) }]
+        };
+        var copia = GeracaoPlanoService.CopiaParaOAno(c, 2027, 8, new DateOnly(2026, 12, 31));
+        Assert.Equal((0, 8, "V1", "1001"), (copia.Id, copia.PlanoOperacaoId, copia.ViagemId, copia.IdTic));
+        Assert.Equal([new DateOnly(2027, 1, 1), new DateOnly(2027, 1, 2)], copia.Dias.Select(d => d.Data));
+        var h = Assert.Single(copia.HorariosTic);
+        Assert.Equal((new DateOnly(2027, 1, 1), new DateOnly(2027, 1, 31)), (h.DataInicio, h.DataFim));
+        Assert.Equal(new TimeOnly(10, 0), copia.Partida);
+        Assert.Equal(3, Assert.Single(copia.Percurso).ParagemId);
+        Assert.Equal(3, c.Dias.Count);
+    }
+
+    [Fact]
+    public void AnosDaFolhaExcelVemDosDias()
+    {
+        var a = new ExcelCirculacao();
+        a.Dias.Add(new DateOnly(2027, 1, 1));
+        a.Dias.Add(new DateOnly(2026, 12, 31));
+        var semDias = new ExcelCirculacao();
+        var dados = new ExcelDados();
+        dados.Circulacoes.AddRange([a, semDias]);
+        var anos = ExcelImportService.Anos(dados);
+        Assert.Equal([2026, 2027], anos);
+        Assert.Equal([2026, 2027], ExcelImportService.AnosDaCirculacao(a, anos));
+        Assert.Equal([2026], ExcelImportService.AnosDaCirculacao(semDias, anos));
+    }
+
+    [Fact]
     public void ExcelSoImportaDiasDoAno()
     {
         var c = new ExcelCirculacao();
@@ -75,6 +129,11 @@ public class PlanoOperacaoTests
             // Serviço de 31/12 chega ao TIC a 01/01/2027: pertence ao plano de 2027.
             Assert.Equal([new DateOnly(2026, 12, 31)], dados.Dias(v2, inicio, fim));
             Assert.Equal([new DateOnly(2027, 1, 1)], dados.Dias(v2, new DateOnly(2027, 1, 1), new DateOnly(2027, 12, 31)));
+
+            // Os planos vêm das datas: V2 chega a 2027, por isso o intervalo abrange dois anos; só com V1, um.
+            var (de, ate) = (new DateOnly(2026, 12, 1), new DateOnly(2027, 1, 31));
+            Assert.Equal([2026, 2027], GtfsImportService.Anos(dados, dados.Viagens, de, ate));
+            Assert.Equal([2026], GtfsImportService.Anos(dados, [v1], de, ate));
         }
         finally
         {

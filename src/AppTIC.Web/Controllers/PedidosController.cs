@@ -16,7 +16,7 @@ namespace AppTIC.Web.Controllers;
 /// O filtro global limita os pedidos aos do operador (ou grupo) do utilizador.
 /// </summary>
 public class PedidosController(ApplicationDbContext db, ICurrentUser currentUser, IActivityLog log, NumeracaoService numeracao,
-    PlanoOperacaoService planos, EncaixeService encaixe) : Controller
+    GeracaoPlanoService geracao, EncaixeService encaixe) : Controller
 {
     /// <summary>
     /// Verificação de encaixe de um pedido pendente (Admin): cabe no planeamento otimizado, no esquema de zonamento escolhido
@@ -274,9 +274,10 @@ public class PedidosController(ApplicationDbContext db, ICurrentUser currentUser
             ?? throw new PedidoInvalidoException("A circulação já não existe.");
         if (p.DataInicio is not { } inicio || (p.NovaChegada is null && p.NovaPartida is null))
             throw new PedidoInvalidoException("Para aplicar automaticamente, o pedido tem de ter a data de início e a nova chegada e/ou partida. Aceite sem aplicar e altere a circulação à mão.");
-        var ultimo = await db.CirculacaoDias.Where(d => d.CirculacaoId == c.Id).MaxAsync(d => (DateOnly?)d.Data);
+        var servico = geracao.MesmoServico(c);
+        var ultimo = await db.CirculacaoDias.Where(d => servico.Any(x => x.Id == d.CirculacaoId)).MaxAsync(d => (DateOnly?)d.Data);
         var fim = p.DataFim ?? (ultimo is { } u && u >= inicio ? u : inicio.AddYears(1));
-        HorariosTic.Definir(c, inicio, fim, p.NovaChegada, p.NovaPartida, OrigemHorario.Manual, Hoje);
+        await geracao.DefinirHorarioAsync(c, inicio, fim, p.NovaChegada, p.NovaPartida, Hoje);
         var d = await numeracao.NovaVersaoAsync(c, $"Pedido #{p.Id}: horário de {c.ViagemId} de {inicio:dd/MM/yyyy} a {fim:dd/MM/yyyy}.");
         return $"Horas no TIC alteradas de {inicio:dd/MM/yyyy} a {fim:dd/MM/yyyy}" + (d is null ? "." : $"; declaração {d.Codigo}.");
     }
@@ -287,13 +288,19 @@ public class PedidosController(ApplicationDbContext db, ICurrentUser currentUser
             ?? throw new PedidoInvalidoException("A circulação já não existe.");
         if (p.DataInicio is not { } desde) throw new PedidoInvalidoException("O pedido não indica a data a partir da qual a circulação deixa de se realizar.");
 
-        var dias = await db.CirculacaoDias.Where(d => d.CirculacaoId == c.Id && d.Data >= desde).ExecuteDeleteAsync();
-        foreach (var h in c.HorariosTic.Where(h => h.DataFim >= desde).ToList())
+        // Em todos os planos (anos) deste serviço.
+        var servico = await geracao.MesmoServico(c).Include(x => x.HorariosTic).ToListAsync();
+        var ids = servico.Select(x => x.Id).ToList();
+        var dias = await db.CirculacaoDias.Where(d => ids.Contains(d.CirculacaoId) && d.Data >= desde).ExecuteDeleteAsync();
+        foreach (var x in servico)
         {
-            if (h.DataInicio >= desde) c.HorariosTic.Remove(h);
-            else h.DataFim = desde.AddDays(-1);
+            foreach (var h in x.HorariosTic.Where(h => h.DataFim >= desde).ToList())
+            {
+                if (h.DataInicio >= desde) x.HorariosTic.Remove(h);
+                else h.DataFim = desde.AddDays(-1);
+            }
+            HorariosTic.AtualizarVigente(x, Hoje);
         }
-        HorariosTic.AtualizarVigente(c, Hoje);
         var nota = $"Deixa de se realizar a partir de {desde:dd/MM/yyyy} (pedido #{p.Id}).";
         c.Comentarios = string.IsNullOrWhiteSpace(c.Comentarios) ? nota : c.Comentarios + Environment.NewLine + nota;
         var d = await numeracao.NovaVersaoAsync(c, $"Pedido #{p.Id}: {c.ViagemId} deixa de se realizar a partir de {desde:dd/MM/yyyy}.");
@@ -317,21 +324,20 @@ public class PedidosController(ApplicationDbContext db, ICurrentUser currentUser
             Comentarios = $"Criada pelo pedido #{p.Id}."
         };
         c.IdTic = await numeracao.ProximoIdTicAsync(operador);
-        // Fica no plano de operação em vigor do operador (ou do grupo) no ano do início do pedido, se existir.
-        c.PlanoOperacaoId = await planos.PlanoParaCirculacaoManualAsync(operador.Id, inicio);
         // Calendário completo do pedido; pedidos antigos (sem calendário): período e dias da semana.
         var semana = p.DiasSemanaLista();
         var diasCirculacao = p.Dias.Count > 0 ? p.Dias.Select(x => x.Data).Order().ToList()
             : Enumerable.Range(0, fim.DayNumber - inicio.DayNumber + 1).Select(i => inicio.AddDays(i))
                 .Where(d => semana.Count == 0 || semana.Contains((int)d.DayOfWeek)).ToList();
-        c.Dias = diasCirculacao.Select(d => new CirculacaoDia { Data = d }).ToList();
         HorariosTic.Definir(c, inicio, fim, p.NovaChegada, p.NovaPartida, OrigemHorario.Manual, Hoje);
         db.Circulacoes.Add(c);
         var d = await numeracao.AtribuirNovaDeclaracaoAsync(c, operador, $"Nova circulação {codigo} (pedido #{p.Id}).");
         await db.SaveChangesAsync();
+        // Os dias determinam o plano de operação (do operador ou do grupo), que é criado se ainda não existir.
+        await geracao.MarcarDiasAsync(c, diasCirculacao);
         p.CirculacaoId = c.Id;
         p.ViagemId = codigo;
-        return $"Criada a circulação {codigo}" + (c.IdTic is null ? "" : $" (ID TIC {c.IdTic})") + $" na declaração {d.Codigo}, com {c.Dias.Count} dia(s).";
+        return $"Criada a circulação {codigo}" + (c.IdTic is null ? "" : $" (ID TIC {c.IdTic})") + $" na declaração {d.Codigo}, com {diasCirculacao.Count} dia(s).";
     }
 
     /// <summary>

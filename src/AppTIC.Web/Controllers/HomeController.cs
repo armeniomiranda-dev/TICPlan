@@ -16,7 +16,7 @@ public class HomeController(ApplicationDbContext db, OcupacaoTerminal ocupacao) 
         var hoje = DateOnly.FromDateTime(DateTime.Today);
         var limite = hoje.AddDays(60);
 
-        ViewBag.NumOperadores = await db.Operadores.CountAsync();
+        ViewBag.NumOperadores = await db.Operadores.CountAsync(o => !o.EGrupo);
         ViewBag.NumParagens = await db.Paragens.CountAsync();
         ViewBag.NumCirculacoes = await db.Circulacoes.CountAsync();
         ViewBag.NumHoje = await db.CirculacaoDias.CountAsync(d => d.Data == hoje);
