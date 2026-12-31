@@ -1,4 +1,5 @@
 using AppTIC.Web.Data;
+using AppTIC.Web.Models.Domain;
 using Microsoft.EntityFrameworkCore;
 
 namespace AppTIC.Web.Services;
@@ -54,16 +55,13 @@ public class OcupacaoTerminal(ApplicationDbContext db, IConfiguration config)
             .Select(d => new
             {
                 d.Data,
-                Periodo = d.Circulacao!.HorariosTic.Where(h => h.DataInicio <= d.Data && d.Data <= h.DataFim)
-                    .Select(h => new { h.Chegada, h.Partida }).FirstOrDefault(),
-                d.Circulacao.Chegada,
-                d.Circulacao.Partida,
-                d.Circulacao.TempoEmbarqueMinutos
+                d.Horario!.Chegada,
+                d.Horario.Partida,
+                d.Horario.Calculada,
+                d.Circulacao!.TempoEmbarqueMinutos
             }).ToListAsync(ct);
 
-        var permanencias = passagens.Select(p => Permanencia(p.Data,
-                p.Periodo is { } h ? h.Chegada : p.Chegada, p.Periodo is { } h2 ? h2.Partida : p.Partida,
-                p.TempoEmbarqueMinutos ?? PermanenciaPorOmissao))
+        var permanencias = passagens.Select(p => Permanencia(p.Data, p.Chegada, p.Partida, p.TempoEmbarqueMinutos ?? PermanenciaPorOmissao, p.Calculada))
             .OfType<PermanenciaTic>().ToList();
 
         // Circulações com presença ou partida no dia (as do dia anterior só se ainda estiverem no TIC).
@@ -74,8 +72,7 @@ public class OcupacaoTerminal(ApplicationDbContext db, IConfiguration config)
     }
 
     /// <summary>
-    /// Conta cada dia em que a circulação se realiza, com as horas no TIC do período de HorariosTic desse dia
-    /// (ou as da circulação, se nenhum se aplicar). As viagens que terminam no TIC não entram nos destinos.
+    /// Conta cada dia em que a circulação se realiza, com as horas no TIC do horário desse dia. As viagens que terminam no TIC não entram nos destinos.
     /// </summary>
     public async Task<ResumoPeriodo> DoPeriodoAsync(DateOnly de, DateOnly ate, int maxDestinos = 10, CancellationToken ct = default)
     {
@@ -83,11 +80,9 @@ public class OcupacaoTerminal(ApplicationDbContext db, IConfiguration config)
             .Where(d => d.Data >= de && d.Data <= ate)
             .Select(d => new
             {
-                Chega = d.Circulacao!.HorariosTic.Where(h => h.DataInicio <= d.Data && d.Data <= h.DataFim)
-                    .Select(h => (bool?)(h.Chegada != null)).FirstOrDefault() ?? d.Circulacao.Chegada != null,
-                Parte = d.Circulacao.HorariosTic.Where(h => h.DataInicio <= d.Data && d.Data <= h.DataFim)
-                    .Select(h => (bool?)(h.Partida != null)).FirstOrDefault() ?? d.Circulacao.Partida != null,
-                d.Circulacao.DestinoId
+                Chega = d.Horario!.Chegada != null && d.Horario.Calculada != HoraCalculada.Chegada,
+                Parte = d.Horario.Partida != null && d.Horario.Calculada != HoraCalculada.Partida,
+                d.Circulacao!.DestinoId
             })
             .GroupBy(x => new { x.Chega, x.Parte, x.DestinoId })
             .Select(g => new { g.Key.Chega, g.Key.Parte, g.Key.DestinoId, N = g.Count() })
@@ -146,13 +141,18 @@ public class OcupacaoTerminal(ApplicationDbContext db, IConfiguration config)
     }
 
     /// <summary>Partida antes da chegada = partida no dia seguinte. Só chegada ou só partida: fica o tempo de embarque/desembarque.</summary>
-    public static PermanenciaTic? Permanencia(DateOnly data, TimeOnly? chegada, TimeOnly? partida, int minutosEmbarque)
+    /// <param name="calculada">Hora que não é real: conta para a permanência, mas não como chegada ou partida.</param>
+    public static PermanenciaTic? Permanencia(DateOnly data, TimeOnly? chegada, TimeOnly? partida, int minutosEmbarque,
+        HoraCalculada calculada = HoraCalculada.Nenhuma)
     {
         if (chegada is null && partida is null) return null;
         var inicio = chegada is { } c ? data.ToDateTime(c) : data.ToDateTime(partida!.Value).AddMinutes(-minutosEmbarque);
         var fim = partida is { } p ? data.ToDateTime(p) : inicio.AddMinutes(minutosEmbarque);
+        // Quando inicia no TIC, o dia é o da partida: a chegada calculada pode cair na véspera.
+        if (fim < inicio && calculada == HoraCalculada.Chegada) inicio = inicio.AddDays(-1);
         if (fim < inicio) fim = fim.AddDays(1);
-        return new PermanenciaTic(inicio, fim, chegada is not null, partida is not null);
+        return new PermanenciaTic(inicio, fim, chegada is not null && calculada != HoraCalculada.Chegada,
+            partida is not null && calculada != HoraCalculada.Partida);
     }
 
     /// <summary>

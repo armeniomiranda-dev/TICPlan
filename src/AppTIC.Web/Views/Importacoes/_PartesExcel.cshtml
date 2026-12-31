@@ -1,0 +1,20 @@
+@* Partes do ficheiro Excel a importar. ViewData["Atualizar"]: volta a mostrar a página ao mudar a escolha. *@
+@model PartesPlano
+@{
+    var atualizar = ViewData["Atualizar"] is true;
+    (PartesPlano Parte, string Texto)[] partes =
+    [
+        (PartesPlano.Circulacoes, "cria os operadores e as circulações em falta (sempre completas) e atualiza a linha, a autorização, a DCP, o ID TIC, a origem e o destino"),
+        (PartesPlano.Paragens, "cria ou atualiza o nome e as coordenadas"),
+        (PartesPlano.Horarios, "chegada e partida do TIC"),
+        (PartesPlano.Percursos, "sequência de paragens"),
+        (PartesPlano.Calendarios, "dias em que a circulação se realiza, no intervalo da folha")
+    ];
+}
+@foreach (var (parte, texto) in partes)
+{
+    <div class="form-check">
+        <input class="form-check-input" type="checkbox" name="partes" id="parte@(parte)" value="@parte" checked="@Model.HasFlag(parte)" onchange="@(atualizar ? "this.form.submit()" : null)" />
+        <label class="form-check-label" for="parte@(parte)">@parte.DisplayName() <span class="text-muted">– @texto</span></label>
+    </div>
+}

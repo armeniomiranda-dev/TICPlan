@@ -42,11 +42,11 @@ public class DesdobramentoTests
         var operador = new Operador { Designacao = "Operador Um", Nif = "111" };
         var circulacoes = Enumerable.Range(1, quantos).Select(i => new Circulacao
         {
-            Operador = operador, ViagemId = $"V{i}", Categoria = ZonaCais.Lisboa, Chegada = new TimeOnly(10, 0), Partida = new TimeOnly(10, 30)
+            Operador = operador, ViagemId = $"V{i}", Categoria = ZonaCais.Lisboa, Horarios = [new Horario { Codigo = "H1", Chegada = new TimeOnly(10, 0), Partida = new TimeOnly(10, 30) }]
         }).ToList();
         db.AddRange(circulacoes);
         await db.SaveChangesAsync();
-        db.AddRange(circulacoes.Select(c => new CirculacaoDia { CirculacaoId = c.Id, Data = dia }));
+        db.AddRange(circulacoes.Select(c => new CirculacaoDia { CirculacaoId = c.Id, HorarioId = c.Horarios[0].Id, Data = dia }));
         await db.SaveChangesAsync();
         var servico = new OperacaoService(db, new ConfigurationBuilder().Build(), new CaisService(new ConfigFixa()), new ConfigFixa(), new Admin());
         await teste(servico, circulacoes.Select(c => c.Id).ToList());

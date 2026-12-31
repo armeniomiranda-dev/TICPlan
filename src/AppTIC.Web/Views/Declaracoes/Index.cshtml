@@ -71,7 +71,7 @@
         </div>
         <div class="col-lg-4">
             <form asp-action="Renovar" method="post" class="card h-100"
-                  onsubmit="return confirm('Renovar as @porRenovar declaração(ões) de @ano para @(ano + 1)? As circulações passam para as novas declarações.')">
+                  data-confirmar="Renovar as @porRenovar declaração(ões) de @ano para @(ano + 1)? As circulações passam para as novas declarações.">
                 <div class="card-header"><i class="bi bi-arrow-repeat"></i> Renovar para @(ano + 1)</div>
                 <div class="card-body small">
                     <input type="hidden" name="ano" value="@ano" />

@@ -1,9 +1,39 @@
 using AppTIC.Web.Data;
+using AppTIC.Web.Infrastructure;
 using AppTIC.Web.Models.Domain;
 using AppTIC.Web.Models.ViewModels;
 using Microsoft.EntityFrameworkCore;
 
 namespace AppTIC.Web.Services;
+
+/// <summary>Circulações, horários, horários com percurso e dias de calendário de um plano.</summary>
+public record ContagemPartes(int Circulacoes, int Horarios, int Percursos, int Dias)
+{
+    public string Descrever(PartesPlano partes) => string.Join(", ", new[]
+    {
+        partes.HasFlag(PartesPlano.Horarios) ? $"{Horarios:N0} horário(s)" : null,
+        partes.HasFlag(PartesPlano.Percursos) ? $"{Percursos:N0} percurso(s)" : null,
+        partes.HasFlag(PartesPlano.Calendarios) ? $"{Dias:N0} dia(s) de calendário" : null
+    }.OfType<string>());
+}
+
+public static class PartesPlanoExtensions
+{
+    private static readonly PartesPlano[] Individuais =
+        [PartesPlano.Circulacoes, PartesPlano.Paragens, PartesPlano.Horarios, PartesPlano.Percursos, PartesPlano.Calendarios];
+
+    public static PartesPlano Juntar(this IEnumerable<PartesPlano>? partes) =>
+        (partes ?? []).Aggregate(PartesPlano.Nenhuma, (a, b) => a | b) & PartesPlano.Todas;
+
+    public static IEnumerable<PartesPlano> Separar(this PartesPlano partes) => Individuais.Where(p => partes.HasFlag(p));
+
+    /// <summary>"horários, percursos e calendários".</summary>
+    public static string Descrever(this PartesPlano partes)
+    {
+        var nomes = partes.Separar().Select(p => p.DisplayName().ToLowerInvariant()).ToList();
+        return nomes.Count <= 1 ? string.Concat(nomes) : $"{string.Join(", ", nomes.SkipLast(1))} e {nomes[^1]}";
+    }
+}
 
 /// <summary>
 /// Planos de operação anuais por operador/grupo (TIC-Ano-Operador-Numero): escolha do plano numa importação
@@ -133,6 +163,77 @@ public class PlanoOperacaoService(ApplicationDbContext db, ImportacaoService imp
     /// <summary>Plano em vigor do operador (ou do seu grupo) num ano; é criado se ainda não existir.</summary>
     public async Task<PlanoOperacao> GarantirAsync(int ano, int operadorId, string motivo, CancellationToken ct = default) =>
         await ResolverAsync(new DestinoPlano(ModoPlano.ImportarNoSelecionado, ano, null), await TitularAsync(operadorId, ct), motivo, ct);
+
+    // ---- Apagar só algumas partes ----
+
+    /// <summary>O que o plano tem de cada parte que se pode apagar.</summary>
+    public async Task<ContagemPartes> ContarPartesAsync(int planoId, CancellationToken ct = default) => new(
+        await ContarCirculacoesAsync(planoId, ct),
+        await db.Horarios.IgnoreQueryFilters().CountAsync(h => h.Circulacao!.PlanoOperacaoId == planoId, ct),
+        await db.Horarios.IgnoreQueryFilters().CountAsync(h => h.Circulacao!.PlanoOperacaoId == planoId && h.Percurso.Any(), ct),
+        await db.CirculacaoDias.IgnoreQueryFilters().CountAsync(d => d.Circulacao!.PlanoOperacaoId == planoId, ct));
+
+    /// <summary>
+    /// Envia para o caixote de lixo os horários, os percursos e/ou os calendários do plano (restauram-se com
+    /// <see cref="PartesLixoService"/>); o plano e as circulações (com pedidos, declarações e viaturas planeadas) mantêm-se. O percurso pertence ao horário e cada dia indica o seu horário, por isso
+    /// apagar os horários apaga também os percursos e os calendários.
+    /// </summary>
+    /// <returns>O que o plano tinha antes e as partes efetivamente apagadas.</returns>
+    public async Task<(ContagemPartes Antes, PartesPlano Apagadas)> ApagarPartesAsync(PlanoOperacao plano, PartesPlano partes, CancellationToken ct = default)
+    {
+        if (plano.Estado == EstadoPlano.Lixo) throw new InvalidDataException($"O plano {plano.Codigo} está no caixote de lixo: restaure-o primeiro.");
+        partes &= PartesPlano.Servico;
+        if (partes == PartesPlano.Nenhuma) throw new InvalidDataException("Escolha o que quer apagar: horários, percursos ou calendários.");
+        if (partes.HasFlag(PartesPlano.Horarios)) partes = PartesPlano.Servico;
+
+        // RepeatableRead: só se apaga o que ficou na cópia.
+        await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
+        var (antes, _) = await MoverPartesParaLixoAsync(plano.Id, partes, ct);
+        await tx.CommitAsync(ct);
+        await log.LogAsync(CategoriaRegisto.Plano, "Apagar partes (lixo)",
+            $"Plano {plano.Codigo}: {partes.Descrever()} no caixote de lixo ({antes.Descrever(partes)}). As {antes.Circulacoes} circulação(ões) mantêm-se.", NivelRegisto.Aviso);
+        return (antes, partes);
+    }
+
+    /// <summary>Copia as partes para o caixote de lixo e retira-as do plano. Tem de correr dentro de uma transação.</summary>
+    /// <returns>O que o plano tinha antes e se algo foi para o lixo (não vai se não houver nada para guardar).</returns>
+    internal async Task<(ContagemPartes Antes, bool NoLixo)> MoverPartesParaLixoAsync(int planoId, PartesPlano partes, CancellationToken ct)
+    {
+        var antes = await ContarPartesAsync(planoId, ct);
+        var conteudo = await PartesLixoConteudo.LerAsync(db, planoId, partes, ct);
+        if (!conteudo.Vazio)
+        {
+            var lixo = new PlanoParteLixo
+            {
+                PlanoOperacaoId = planoId, Partes = partes, Conteudo = conteudo.Comprimir(), ApagadoPor = currentUser.UserName,
+                Horarios = partes.HasFlag(PartesPlano.Horarios) ? antes.Horarios : 0,
+                Percursos = partes.HasFlag(PartesPlano.Percursos) ? antes.Percursos : 0,
+                Dias = partes.HasFlag(PartesPlano.Calendarios) ? antes.Dias : 0
+            };
+            db.PlanoPartesLixo.Add(lixo);
+            await db.SaveChangesAsync(ct);
+        }
+        if (partes.HasFlag(PartesPlano.Calendarios))
+        {
+            var ligacoes = db.CalendarioHorarios.IgnoreQueryFilters().Where(l => l.Horario!.Circulacao!.PlanoOperacaoId == planoId);
+            var calendarios = await ligacoes.Select(l => l.CalendarioId).Distinct().ToListAsync(ct);
+            await ligacoes.ExecuteDeleteAsync(ct);
+            await db.CirculacaoDias.IgnoreQueryFilters().Where(d => d.Circulacao!.PlanoOperacaoId == planoId).ExecuteDeleteAsync(ct);
+            // Um calendário pode ter horários de outros planos: só se apaga se ficar sem nenhum.
+            await db.Calendarios.IgnoreQueryFilters().Where(c => calendarios.Contains(c.Id) && !c.Horarios.Any()).ExecuteDeleteAsync(ct);
+        }
+        if (partes.HasFlag(PartesPlano.Percursos))
+            await db.Percursos.IgnoreQueryFilters().Where(p => p.Horario!.Circulacao!.PlanoOperacaoId == planoId).ExecuteDeleteAsync(ct);
+        if (partes.HasFlag(PartesPlano.Horarios))
+        {
+            await db.Horarios.IgnoreQueryFilters().Where(h => h.Circulacao!.PlanoOperacaoId == planoId).ExecuteDeleteAsync(ct);
+            // Os trip_id ficam na circulação: a folha Excel não os tem, e a importação seguinte volta a pô-los no horário.
+            await db.Circulacoes.IgnoreQueryFilters().Where(c => c.PlanoOperacaoId == planoId).ExecuteUpdateAsync(s => s
+                .SetProperty(c => c.Chegada, (TimeOnly?)null).SetProperty(c => c.Partida, (TimeOnly?)null)
+                .SetProperty(c => c.AtualizadoEm, DateTime.UtcNow), ct);
+        }
+        return (antes, !conteudo.Vazio);
+    }
 
     // ---- Caixote de lixo ----
 

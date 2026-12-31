@@ -5,6 +5,7 @@ using AppTIC.Web.Models.Terminal;
 using AppTIC.Web.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace AppTIC.Web.Controllers;
 
@@ -15,7 +16,43 @@ namespace AppTIC.Web.Controllers;
 [Authorize(Roles = Roles.Admin)]
 public class CaisTerminalController(ApplicationDbContext db, IActivityLog log, ITerminalConfigProvider terminal, ICurrentUser utilizador) : Controller
 {
-    public IActionResult Index() => View(terminal.Atual);
+    public async Task<IActionResult> Index()
+    {
+        await TempoEmbarqueAsync();
+        return View(terminal.Atual);
+    }
+
+    /// <summary>Tempo em vigor, para o formulário.</summary>
+    private async Task<int> TempoEmbarqueAsync() => ViewBag.TempoEmbarque =
+        (await db.ConfiguracoesTerminal.AsNoTracking().FirstOrDefaultAsync(c => c.Id == ConfiguracaoTerminal.IdUnico))?.TempoEmbarqueMinutos
+        ?? ConfiguracaoTerminal.TempoEmbarquePorOmissao;
+
+    /// <summary>Tempo de embarque/desembarque com que a importação do Excel preenche a chegada ou a partida em falta.</summary>
+    [HttpPost, ValidateAntiForgeryToken]
+    public async Task<IActionResult> GuardarTempoEmbarque(int tempoEmbarqueMinutos)
+    {
+        if (tempoEmbarqueMinutos is < 1 or > 240)
+        {
+            TempData["Erro"] = "O tempo de embarque/desembarque tem de estar entre 1 e 240 minutos.";
+            return RedirectToAction(nameof(Index));
+        }
+        var linha = await db.ConfiguracoesTerminal.FindAsync(ConfiguracaoTerminal.IdUnico);
+        if (linha is null)
+        {
+            // Ainda sem configuração guardada: fica com os cais em vigor (por omissão).
+            linha = new ConfiguracaoTerminal { CaisOperacionais = string.Join(',', terminal.Atual.Operacionais.Select(n => n.ToString(CultureInfo.InvariantCulture))) };
+            db.ConfiguracoesTerminal.Add(linha);
+        }
+        var anterior = linha.TempoEmbarqueMinutos;
+        linha.TempoEmbarqueMinutos = tempoEmbarqueMinutos;
+        linha.AtualizadoEm = DateTime.UtcNow;
+        linha.AtualizadoPor = utilizador.UserName;
+        await db.SaveChangesAsync();
+        terminal.Invalidar();
+        await log.LogAsync(CategoriaRegisto.Administracao, "Tempo de embarque", $"Tempo de embarque/desembarque da importação do Excel: {anterior} → {tempoEmbarqueMinutos} min.");
+        TempData["Ok"] = $"Tempo de embarque/desembarque: {tempoEmbarqueMinutos} min. Usa-se nas próximas importações do Excel; para corrigir as horas já importadas, volte a importar o ficheiro.";
+        return RedirectToAction(nameof(Index));
+    }
 
     [HttpPost, ValidateAntiForgeryToken]
     public async Task<IActionResult> Guardar(int[]? operacionais, Dictionary<int, string?>? alias, decimal velocidadeFrenteKmH, decimal velocidadeMarchaAtrasKmH,
@@ -33,6 +70,7 @@ public class CaisTerminalController(ApplicationDbContext db, IActivityLog log, I
         {
             // Não guarda nada: volta ao formulário com o que foi escrito, para corrigir.
             TempData["Erro"] = erro;
+            await TempoEmbarqueAsync();
             return View(nameof(Index), new ConfigTerminal(cais, terminal.Atual.Parametros, novosAlias));
         }
 
@@ -80,7 +118,12 @@ public class CaisTerminalController(ApplicationDbContext db, IActivityLog log, I
     {
         if (await db.ConfiguracoesTerminal.FindAsync(ConfiguracaoTerminal.IdUnico) is { } linha)
         {
-            db.ConfiguracoesTerminal.Remove(linha);
+            // O tempo de embarque da importação não é da planta nem da matriz: mantém-se.
+            db.Entry(linha).CurrentValues.SetValues(new ConfiguracaoTerminal
+            {
+                CaisOperacionais = string.Join(',', PlantaTerminal.OperacionaisPorOmissao.Select(n => n.ToString(CultureInfo.InvariantCulture))),
+                TempoEmbarqueMinutos = linha.TempoEmbarqueMinutos, AtualizadoEm = DateTime.UtcNow, AtualizadoPor = utilizador.UserName
+            });
             await db.SaveChangesAsync();
         }
         terminal.Invalidar();

@@ -59,7 +59,7 @@ public record GtfsImportResultado(int ImportacaoId, int ParagensNovas, int Parag
 /// Paragem ↔ stop_id (Código); Circulação ↔ trip_id (ID de viagem). Volta a importar atualiza os existentes.
 /// Cada importação fica registada como um lote (<see cref="Importacao"/>): as circulações ficam com o Id do lote.
 /// </summary>
-public class GtfsImportService(ApplicationDbContext db, GtfsFeedService gtfs, PlanoOperacaoService planos, IActivityLog log)
+public class GtfsImportService(ApplicationDbContext db, GtfsFeedService gtfs, PlanoOperacaoService planos, GeracaoPlanoService geracao, IActivityLog log)
 {
     private const int MaxCodigo = 50;
 
@@ -163,7 +163,6 @@ public class GtfsImportService(ApplicationDbContext db, GtfsFeedService gtfs, Pl
         var reimportacao = lote is not null;
         var operador = await db.Operadores.FirstAsync(o => o.Id == feed.OperadorId, ct);
         var tic = gtfs.ParagensTic(operador).ToHashSet(StringComparer.Ordinal);
-        var hoje = DateOnly.FromDateTime(DateTime.Today);
 
         // Plano de operação e truncagem do calendário ao ano do plano.
         // O plano é do operador do feed (ou do seu grupo).
@@ -213,17 +212,18 @@ public class GtfsImportService(ApplicationDbContext db, GtfsFeedService gtfs, Pl
         }
         await db.SaveChangesAsync(ct);
 
-        // 2) Circulações existentes: substitui o percurso e os dias dentro do intervalo importado
+        // 2) Circulações existentes: substitui os dias dentro do intervalo importado
         var idsAtualizar = aImportar.Where(v => circulacoes.ContainsKey(v.TripId)).Select(v => circulacoes[v.TripId].Id).ToList();
-        await db.CirculacaoHorariosTic.Where(h => idsAtualizar.Contains(h.CirculacaoId)).LoadAsync(ct);
-        await db.Percursos.Where(p => idsAtualizar.Contains(p.CirculacaoId)).ExecuteDeleteAsync(ct);
+        await db.Horarios.Include(h => h.Percurso).Where(h => idsAtualizar.Contains(h.CirculacaoId)).LoadAsync(ct);
+        var manuais = await geracao.DiasManuaisAsync(idsAtualizar, ct);
         // (e os dias fora do ano do plano: o calendário de um plano fica sempre entre 1 jan e 31 dez)
         var (jan1, dez31) = (PlanoOperacao.InicioAno(plano.Ano), PlanoOperacao.FimAno(plano.Ano));
         await db.CirculacaoDias.Where(d => idsAtualizar.Contains(d.CirculacaoId)
             && ((d.Data >= inicio && d.Data <= fim) || d.Data < jan1 || d.Data > dez31)).ExecuteDeleteAsync(ct);
 
-        // 3) Circulações, percurso e calendário
+        // 3) Circulações, horários (horas e percurso) e calendário
         int novas = 0, totalDias = 0;
+        var importadas = new List<(Circulacao Circulacao, Horario Horario)>();
         foreach (var v in aImportar)
         {
             if (!circulacoes.TryGetValue(v.TripId, out var c))
@@ -252,18 +252,14 @@ public class GtfsImportService(ApplicationDbContext db, GtfsFeedService gtfs, Pl
             c.PlanoOperacao = plano;
             // Percurso a partir da paragem do TIC (inclusive).
             var noTic = Math.Max(0, v.Paragens.ToList().FindIndex(tic.Contains));
-            c.Percurso = v.Paragens.Skip(noTic).Select((p, i) => new PercursoParagem { Sequencia = i + 1, Paragem = paragens[p] }).ToList();
+            var horario = HorarioRegras.Obter(c, v.Chegada, v.Partida, v.TripId, v.Paragens.Skip(noTic).Select(p => paragens[p].Id).ToList(), OrigemHorario.Gtfs);
+            importadas.Add((c, horario));
             var dias = dados.Dias(v, inicio, fim).ToList();
-            totalDias += dias.Count;
-            c.Dias = dias.Select(d => new CirculacaoDia { Data = d }).ToList();
-            // Horas no TIC para o período dos dias importados; os períodos editados à mão mantêm-se.
-            if (dias.Count > 0)
-                HorariosTic.Definir(c, dias.Min(), dias.Max(), v.Chegada, v.Partida, OrigemHorario.Gtfs, hoje, manterManuais: true);
-            else if (c.HorariosTic.Count == 0)
-            {
-                c.Chegada = v.Chegada;
-                c.Partida = v.Partida;
-            }
+            // Os dias com horas editadas à mão mantêm-nas.
+            var aMao = manuais[c.Id].ToDictionary(d => d.Data, d => c.Horarios.First(h => h.Id == d.HorarioId));
+            // Só contam os dias dentro da vigência do horário (se tiver sido definida).
+            c.Dias = dias.Select(d => new CirculacaoDia { Data = d, Horario = aMao.GetValueOrDefault(d, horario) }).Where(d => d.Horario!.Vigente(d.Data)).ToList();
+            totalDias += c.Dias.Count;
         }
         lote.Estado = ImportacaoEstado.Aplicada;
         lote.AplicadaEm = DateTime.UtcNow;
@@ -276,6 +272,7 @@ public class GtfsImportService(ApplicationDbContext db, GtfsFeedService gtfs, Pl
         lote.NumCirculacoes = aImportar.Count;
         lote.NumDias = totalDias;
         await db.SaveChangesAsync(ct);
+        await geracao.ConcluirImportacaoAsync(importadas, ct);
 
         var r = new GtfsImportResultado(lote.Id, paragensNovas, paragensAtualizadas, novas, aImportar.Count - novas, viagens.Count - aImportar.Count, totalDias)
         {

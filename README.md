@@ -16,19 +16,246 @@ Aplicação ASP.NET Core MVC (.NET 10) para registar o planeamento de circulaç�
 | info_operador | `Operador` | NIF único por login, alvará e validade, âmbito (nacional/internacional/nac-int) |
 | paragens | `Paragem` | código único por login, latitude/longitude (aceita `.` ou `,`) |
 | circulações | `Circulacao` | operador, linha, autorização, declaração de capacidade, ID viagem (único por login), origem/destino, chegada/partida no TIC, tempo de embarque |
-| calendário | `CirculacaoDia` | um registo por dia em que a circulação se realiza (ausência = não) |
-| percursos | `PercursoParagem` | sequência ordenada de paragens por circulação |
+| calendário | `CirculacaoDia` | um registo por dia em que a circulação se realiza (ausência = não), com o `Horario` desse dia |
+| percursos | `PercursoParagem` | sequência ordenada de paragens por horário |
+
+Calendários e feriados: `Calendario` (com `CalendarioFeriado`, `CalendarioExcecao` e `CalendarioHorario`), `FeriadoTipo` e `Feriado`.
 
 Além disso: `GtfsFeed` (ficheiro .zip, SHA-256, estado de validação, contagens, datas do feed_info) e `RegistoAtividade`
 (log de sessões, GTFS, alterações de dados e administração).
+
+## Diagramas
+
+Só com os campos principais. Ficam de fora `Feriado`, `FeriadoTipo`, `CalendarioFeriado`, `CalendarioExcecao`,
+`DeclaracaoCirculacao`, `RegistoAtividade`, `ConfiguracaoTerminal`, a origem/destino das circulações e o dono dos registos (`OwnerId`).
+
+### Entidades do planeamento
+
+```mermaid
+erDiagram
+  Operador |o--o{ Operador : "grupo"
+  Operador ||--o{ PlanoOperacao : "titular"
+  Operador ||--o{ Circulacao : "realiza"
+  Operador |o--o{ GtfsFeed : "fornece"
+  GtfsFeed |o--o{ Importacao : "origina"
+  PlanoOperacao |o--o{ Importacao : "recebe"
+  PlanoOperacao |o--o{ Circulacao : "agrupa"
+  Importacao |o--o{ Circulacao : "cria"
+  Circulacao ||--o{ Horario : "tem"
+  Circulacao ||--o{ CirculacaoDia : "realiza-se em"
+  Horario ||--o{ CirculacaoDia : "usado no dia"
+  Horario ||--o{ PercursoParagem : "percurso"
+  Paragem ||--o{ PercursoParagem : "sequência"
+  Horario ||--o{ CalendarioHorario : "ligado a"
+  Calendario ||--o{ CalendarioHorario : "aplica-se a"
+  Operador {
+    int Id PK
+    string Designacao
+    int GrupoId FK
+  }
+  PlanoOperacao {
+    int Id PK
+    int Ano
+    int OperadorId FK
+    int Numero
+    enum Estado
+  }
+  GtfsFeed {
+    int Id PK
+    int OperadorId FK
+    enum Estado
+  }
+  Importacao {
+    int Id PK
+    enum Origem
+    enum Estado
+    int PlanoOperacaoId FK
+  }
+  Circulacao {
+    int Id PK
+    string ViagemId
+    string IdTic
+    int OperadorId FK
+    int PlanoOperacaoId FK
+  }
+  Horario {
+    int Id PK
+    string Codigo
+    time Chegada
+    time Partida
+    string TripId
+  }
+  CirculacaoDia {
+    int CirculacaoId PK
+    date Data PK
+    int HorarioId FK
+  }
+  PercursoParagem {
+    int HorarioId PK
+    int Sequencia PK
+    int ParagemId FK
+  }
+  Paragem {
+    int Id PK
+    string Codigo
+    string Nome
+  }
+  Calendario {
+    int Id PK
+    enum Recorrencia
+    int OperadorId FK
+  }
+  CalendarioHorario {
+    int Id PK
+    date De
+    date Ate
+  }
+```
+
+### Pedidos, declarações e operação diária
+
+`Viatura` não tem chave estrangeira: liga-se ao plano do dia e às estadias pela matrícula.
+
+```mermaid
+erDiagram
+  Viatura {
+    int Id PK
+    string Matricula
+    string OperadorNome
+    bool Autorizada
+  }
+  Operador |o--o{ ApplicationUser : "tem utilizadores"
+  Operador ||--o{ PedidoAlteracao : "do operador"
+  Operador |o--o{ Declaracao : "titular"
+  ApplicationUser ||--o{ PedidoAlteracao : "submete"
+  Circulacao |o--o{ PedidoAlteracao : "alvo"
+  Horario |o--o{ PedidoAlteracao : "horário pedido"
+  PedidoAlteracao ||--o{ PedidoDia : "dias pedidos"
+  Declaracao |o--o{ Circulacao : "declara"
+  Declaracao ||--o{ DeclaracaoVersao : "versões"
+  Declaracao |o--o| Declaracao : "renova"
+  Circulacao ||--o{ PlanoViatura : "viaturas do dia"
+  Circulacao |o--o{ EstadiaServico : "serviço"
+  EstadiaTerminal ||--o{ EstadiaServico : "serviços"
+  ApplicationUser {
+    string Id PK
+    string NomeCompleto
+    int OperadorId FK
+  }
+  PedidoAlteracao {
+    int Id PK
+    enum Tipo
+    enum Estado
+    bool Aplicado
+    int CirculacaoId FK
+    int HorarioId FK
+  }
+  PedidoDia {
+    int PedidoId PK
+    date Data PK
+    bool Retirar
+  }
+  Declaracao {
+    int Id PK
+    int Ano
+    int Numero
+    int Versao
+    int AnteriorId FK
+  }
+  DeclaracaoVersao {
+    int Id PK
+    int Versao
+    string Motivo
+  }
+  PlanoViatura {
+    int Id PK
+    date Data
+    int CirculacaoId FK
+    string Matricula
+  }
+  EstadiaTerminal {
+    int Id PK
+    string Matricula
+    int EntradaMinutos
+    int SaidaMinutos
+    int Cais
+    decimal Tarifa
+  }
+  EstadiaServico {
+    int Id PK
+    int EstadiaId FK
+    int CirculacaoId FK
+    enum Modo
+  }
+```
+
+### Workflow
+
+```mermaid
+flowchart TD
+  subgraph planeamento [Planeamento]
+    gtfs["Feed GTFS<br/>Validado e filtrado"] --> importacao["Importação<br/>Lote numerado, repetível"]
+    excel["Folha Excel<br/>Rever e aplicar"] --> importacao
+    manual["Registo direto<br/>Só pelo Admin"] --> circulacao["Circulação<br/>Horários, calendários e dias"]
+    importacao --> circulacao
+    pedido["Pedido do operador<br/>Circulação, horário, horas ou dias"] --> decisao{"Admin decide<br/>Verifica encaixe"}
+    decisao -->|Aceite| circulacao
+    decisao -->|Rejeitado| rejeitado["Rejeitado<br/>Com resposta"]
+    circulacao --> plano["Plano em vigor<br/>Um por titular e ano"]
+    circulacao --> declaracao["Declaração<br/>Versionada, ano.número.versão"]
+  end
+  subgraph operacao [Operação no terminal]
+    planoDia["Plano do dia<br/>Matrículas e cais"] --> entrada{"Entrada no terminal<br/>Matrícula planeada?"}
+    entrada -->|Sim| cais["Embarque/Desembarque no cais<br/>Pode continuar noutro serviço"]
+    entrada -->|Não| escolha["Escolha do serviço<br/>Ou não planeado"]
+    escolha --> cais
+    cais --> saida["Saída<br/>Tarifa e registo"]
+  end
+  plano --> operacao
+```
+
+### Workflow dos pedidos
+
+Os utilizadores dos operadores fazem o pedido e o Admin responde. Só a nova circulação se pede em **Pedidos**; os
+outros tipos partem do detalhe da circulação. Nada muda no planeamento até o pedido ser aceite.
+
+```mermaid
+flowchart TD
+  tipo{"Operador<br/>Tipo de pedido?"}
+  tipo --> nova["Nova circulação<br/>Horas, origem/destino e dias"]
+  tipo --> horario["Novo horário<br/>Horas e dias em que se aplica"]
+  tipo --> diasPedidos["Alteração de dias<br/>Dias a marcar e a retirar"]
+  tipo --> alteracao["Alteração<br/>Período e novas horas"]
+  tipo --> remocao["Remoção<br/>Data a partir da qual termina"]
+  nova --> pendente["Pedido pendente"]
+  horario --> pendente
+  diasPedidos --> pendente
+  alteracao --> pendente
+  remocao --> pendente
+  pendente --> analise["Admin analisa<br/>Verifica o encaixe, exceto na remoção"]
+  analise --> decisao{"Decisão do Admin"}
+  decisao -->|Rejeitar| rejeitado["Rejeitado<br/>Com resposta ao operador"]
+  decisao -->|Aceitar sem aplicar| mao["Aceite<br/>Admin altera a circulação à mão"]
+  decisao -->|Aceitar e aplicar| aplicar{"Aceite<br/>Aplicação automática"}
+  aplicar -->|Nova circulação| criada["Circulação criada<br/>Com os dias pedidos"]
+  aplicar -->|Alteração de dias| calendario["Dias marcados e retirados<br/>Declaração sem alteração"]
+  aplicar -->|Novo horário| horarioCriado["Horário criado<br/>Com os dias pedidos"]
+  aplicar -->|Alteração| horas["Horas mudadas no período"]
+  aplicar -->|Remoção| dias["Dias retirados a partir da data"]
+  horarioCriado --> versao["Nova versão da declaração<br/>Se existir"]
+  horas --> versao
+  dias --> versao
+  criada --> declaracao["Nova declaração<br/>Versão 00"]
+```
 
 ## Perfis e segmentação por operador
 
 - **Admin**: vê e edita tudo (operadores, paragens, circulações, feeds GTFS, registos e utilizadores).
 - **Utilizador**: está associado a um **operador** (obrigatório, definido pelo Admin em **Utilizadores**) e só vê a
   informação desse operador: circulações (e calendário, percurso, horas no TIC), paragens usadas nessas circulações e
-  feeds GTFS do operador. Não vê os menus Operadores e Registos e não edita: nas circulações faz **pedidos de alteração**
-  (menu **Pedidos**), que o Admin aceita ou rejeita (a alteração em si é feita pelo Admin na circulação).
+  feeds GTFS do operador. Não vê os menus Operadores e Registos e não edita: tudo o que quer mudar
+  no planeamento é submetido por **pedido** (nova circulação, novo horário, alteração de dias, alteração de horas ou remoção).
+  O Admin aceita, com aplicação automática ou sem ela, ou rejeita (ver **Workflow dos pedidos**).
 
 Os filtros globais estão no `ApplicationDbContext`; o operador do utilizador vai numa claim da sessão
 (`AppClaimsPrincipalFactory`). Mudar o operador ou o perfil de um utilizador termina as sessões abertas dele.
@@ -127,11 +354,61 @@ Metro `5703`). Os `stop_id` são os originais de cada feed, sem o sufixo de orig
 Um plano por operador (ou grupo) e ano civil, com o código `TIC-Ano-Operador-Número`. **Gerar plano** cria os planos de um
 ano a partir das circulações já registadas: mostra, por operador, as que têm dias nesse ano e associa-as ao plano em vigor
 (criado se não existir). Uma circulação com dias também noutros anos é separada: os dias do ano passam para uma cópia no
-plano (com percurso, horas no TIC, viaturas planeadas e serviços desses dias) e os restantes ficam na original. Se o ID de
+plano (com os horários, viaturas planeadas e serviços desses dias) e os restantes ficam na original. Se o ID de
 viagem já existir no plano, a circulação fica como está. 
 O ano nunca se escolhe à mão: vem dos dias. Ao marcar dias no calendário de uma circulação, ela fica no plano do ano desses
 dias (uma circulação por ano, com o mesmo ID de viagem; o calendário mostra todos os anos). Nas importações do GTFS e do Excel,
 cada ano com dias vai para o plano desse ano (no GTFS, um lote por ano). Em todos os casos o plano é criado se não existir.
+
+**Apagar** permite escolher: o plano completo ou só os horários, percursos e/ou calendários. Vai tudo para o caixote de lixo e
+pode ser restaurado (as partes ficam numa cópia em `plano_partes_lixo`; ao restaurá-las, as que o plano tiver vão para o lixo). No segundo caso o plano e as circulações mantêm-se, para importar de novo só essas partes de um Excel
+corrigido. O percurso pertence ao horário e cada dia indica o seu horário: apagar os horários apaga também os outros dois.
+
+## Horários
+
+Uma circulação tem um ou mais **horários** (`Horario`: H1, H2, …), cada um com chegada e partida no TIC, percurso e `trip_id`
+opcional. Cada dia (`circulacao_dias.horario_id`) usa um só horário: é daí que o resto da aplicação lê as horas.
+
+- **Editar um horário** corrige todos os dias que o usam, incluindo os passados. **Mudar horas num período** passa só esses dias
+  para outro horário, com o mesmo percurso, e divide a ligação aos calendários (`calendario_horarios.de/ate`).
+- `circulacoes.chegada`, `partida` e `trip_ids` são cópias, atualizadas pela aplicação: horas do horário em vigor (o do próximo
+  dia, ou o do último) e `trip_id` de todos os horários.
+- As importações criam um horário por circulação. Os dias com horas mudadas à mão mantêm-nas ao voltar a importar.
+- No Excel, sem partida a linha **termina** no TIC e sem chegada **inicia**. A importação preenche a hora em falta com o tempo de
+  embarque/desembarque definido em Cais do terminal (`configuracoes_terminal.tempo_embarque_minutos`, 14 min por omissão) e guarda em
+  `horarios.calculada` qual das horas não é real: a simulação, os painéis e o interlining continuam a tratá-la como início ou fim de linha.
+- O `trip_id` (para cruzar com o tempo real) vem do GTFS; nas circulações do Excel ou manuais indica-se no horário.
+
+A migração `HorariosDaCirculacao` converte os períodos de horas em horários e confirma, dia a dia, que nenhuma hora muda; se
+mudasse, anulava-se. Faça uma cópia da base antes de a aplicar.
+
+## Tempo real
+
+O Admin vê todos os operadores. Os utilizadores dos operadores só recebem os dados do seu operador (ou dos do seu grupo), na
+página e na API (`TempoRealAcesso`). FlixBus, STCP, CP e Metro do Porto são reconhecidos pelo nome do operador; os restantes, sem
+tempo real, aparecem pelo horário registado.
+
+## Calendários e feriados
+
+Os calendários gerem-se no detalhe da circulação, no cartão **Calendário anual** (Períodos e frequências). Um **calendário** define em que dias se realizam os seus horários: período, dias da semana → feriados (cada um "dia normal",
+"não circula" ou "circula"; se dois calharem no mesmo dia, "não circula" prevalece) → recorrência (todas as semanas, a cada N
+semanas, ocorrências no mês) → exceções. Ao guardar, os dias calculados substituem os das circulações desses horários nesse
+período. Uma circulação pode ter vários calendários no mesmo período (ex.: dias úteis com um horário e sábados com outro), desde
+que não calhem no mesmo dia. Um calendário também pode aplicar-se a outras circulações. Retirar o horário ou eliminar o calendário não apaga dias.
+
+Cada horário pode ter uma **vigência** (`horarios.vigencia_inicio/vigencia_fim`; vazio = sem limite): só contam os dias do calendário,
+marcados à mão ou importados que estejam dentro dela. Encurtá-la retira os dias que ficam fora; alargá-la volta a marcar os do
+calendário, e é recusada se nesses dias já houver outro horário. Vale também para o mesmo horário nos planos dos outros anos.
+
+**Feriados**: nacionais e dos 17 municípios da Área Metropolitana do Porto, importados por ano (calculados por
+`FeriadosRegras`, ou municipais do OpenHolidays/SAPO). Importar um feriado já gravado noutra data desse ano substitui a data. Depois de alterar feriados, a página propõe recalcular os calendários
+abrangidos; isso repõe os dias da regra e perde alterações feitas à mão na circulação.
+
+**Quem altera**: só o Admin grava horários, calendários e dias; os operadores submetem pedidos (`PedidoDiasService` aplica os de novo
+horário e de alteração de dias). A antiga opção "carga manual" do operador já não existe no ecrã e a coluna `operadores.carga_manual`
+ficou sem efeito. Os feriados são geridos só pelo Admin (importação e edição) e consultados por todos os utilizadores; em cada
+calendário escolhe-se se a circulação se realiza ou não nesses dias. Um calendário é visível para o operador das suas circulações
+(`Calendario.OperadorId`, calculado ao guardar) ou para o grupo, se forem de vários operadores do grupo.
 
 ## Importações (lotes) e folha Excel de planeamento
 
@@ -147,6 +424,10 @@ circulações do lote com calendário, percurso e pedidos; paragens e operadores
   cabeçalho). O carregamento não altera nada: mostra o que vai ser criado/atualizado e só depois se aplica. Operador ↔ NIF
   (os existentes não são alterados), paragem ↔ `paragem_id`, circulação ↔ `viagem_id` (se o `viagem_id` se repetir na folha,
   fica `viagem_id/ID_TIC`). O ficheiro fica guardado em `Gtfs:StoragePath/excel`.
+- **Importar só algumas partes** (Excel): no detalhe do lote escolhe-se entre operadores e circulações, paragens, horários,
+  percursos e calendários. Sem "Operadores e circulações" não se cria nada: corrigem-se só as circulações que já estão nos
+  planos em vigor (as outras da folha são contadas num aviso) e elas continuam a pertencer à importação que as criou. As
+  alterações aplicam-se ao período do calendário da folha e não mexem nos horários editados à mão. Não é preciso apagar antes.
 - **Comparação com o GTFS**: no detalhe de um lote Excel escolhe-se um feed (GTFS filtrado TIC) e comparam-se horas de
   chegada/partida no TIC, dias (no período comum aos dois calendários) e sequência de paragens. A correspondência é pelo
   ID de viagem: igual ao `trip_id` ou a uma das suas partes sem pontuação (`008-01` ↔ `101750:00801:63:0`).

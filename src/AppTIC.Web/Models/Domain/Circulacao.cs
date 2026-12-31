@@ -55,16 +55,20 @@ public class Circulacao : OwnedEntity
     public int? DestinoId { get; set; }
     public Paragem? Destino { get; set; }
 
-    /// <summary>Hora de chegada ao TIC em vigor (copiada do período de HorariosTic que se aplica hoje).</summary>
+    /// <summary>Hora de chegada ao TIC em vigor (copiada do horário do próximo dia em que se realiza).</summary>
     [Display(Name = "Chegada ao TIC")]
     public TimeOnly? Chegada { get; set; }
 
-    /// <summary>Hora de partida do TIC em vigor (copiada do período de HorariosTic que se aplica hoje).</summary>
+    /// <summary>Hora de partida do TIC em vigor (copiada do horário do próximo dia em que se realiza).</summary>
     [Display(Name = "Partida do TIC")]
     public TimeOnly? Partida { get; set; }
 
-    /// <summary>Histórico das horas no TIC, por período.</summary>
-    public List<CirculacaoHorarioTic> HorariosTic { get; set; } = [];
+    /// <summary>Horários da circulação: horas no TIC e percurso. Cada dia em que se realiza indica o seu horário.</summary>
+    public List<Horario> Horarios { get; set; } = [];
+
+    /// <summary>trip_id dos horários da circulação (cópia, para pesquisar por trip_id).</summary>
+    [Display(Name = "trip_id")]
+    public List<string> TripIds { get; set; } = [];
 
     [Range(0, 1440), Display(Name = "Tempo embarque/desembarque (min)")]
     public int? TempoEmbarqueMinutos { get; set; }
@@ -87,26 +91,19 @@ public class Circulacao : OwnedEntity
 
     /// <summary>Folha "calendário": dias em que a circulação se realiza.</summary>
     public List<CirculacaoDia> Dias { get; set; } = [];
-
-    /// <summary>Folha "percursos": sequência de paragens.</summary>
-    public List<PercursoParagem> Percurso { get; set; } = [];
 }
 
-/// <summary>Dia em que a circulação se realiza (realiza-se = 1). A ausência de registo significa "não".</summary>
+/// <summary>
+/// Dia em que a circulação se realiza e com que horário. A ausência de registo significa "não". Só há um horário por
+/// circulação e dia.
+/// </summary>
 public class CirculacaoDia
 {
     public int CirculacaoId { get; set; }
     public Circulacao? Circulacao { get; set; }
     public DateOnly Data { get; set; }
-}
-
-public class PercursoParagem
-{
-    public int CirculacaoId { get; set; }
-    public Circulacao? Circulacao { get; set; }
-    public int Sequencia { get; set; }
-    public int ParagemId { get; set; }
-    public Paragem? Paragem { get; set; }
+    public int HorarioId { get; set; }
+    public Horario? Horario { get; set; }
 }
 
 public enum OrigemHorario
@@ -116,21 +113,33 @@ public enum OrigemHorario
     [Display(Name = "Manual")] Manual
 }
 
+/// <summary>Hora no TIC que não é real: foi preenchida na importação com o tempo de embarque/desembarque.</summary>
+public enum HoraCalculada
+{
+    /// <summary>As horas indicadas são reais (sem chegada, a linha inicia no TIC; sem partida, termina).</summary>
+    Nenhuma = 0,
+    /// <summary>A linha inicia no TIC: só a partida é real.</summary>
+    Chegada = 1,
+    /// <summary>A linha termina no TIC: só a chegada é real.</summary>
+    Partida = 2
+}
+
 /// <summary>
-/// Histórico das horas no TIC: período [DataInicio, DataFim] em que a circulação chega/parte a estas horas.
-/// Os períodos de uma circulação não se sobrepõem.
+/// Horário de uma circulação: horas no TIC e percurso (folha "percursos"). Uma circulação pode ter vários (ex.: dias
+/// úteis e sábados); os calendários ligam-se aos horários.
 /// </summary>
-public class CirculacaoHorarioTic
+public class Horario
 {
     public int Id { get; set; }
     public int CirculacaoId { get; set; }
     public Circulacao? Circulacao { get; set; }
 
-    [Display(Name = "Data de início")]
-    public DateOnly DataInicio { get; set; }
+    /// <summary>H1, H2, … único na circulação.</summary>
+    [StringLength(10), Display(Name = "Código")]
+    public string Codigo { get; set; } = string.Empty;
 
-    [Display(Name = "Data de fim")]
-    public DateOnly DataFim { get; set; }
+    [StringLength(100), Display(Name = "Designação")]
+    public string? Designacao { get; set; }
 
     [Display(Name = "Chegada ao TIC")]
     public TimeOnly? Chegada { get; set; }
@@ -138,6 +147,35 @@ public class CirculacaoHorarioTic
     [Display(Name = "Partida do TIC")]
     public TimeOnly? Partida { get; set; }
 
+    /// <summary>Qual das horas foi calculada: diz se a linha inicia ou termina no TIC, mesmo com as duas horas preenchidas.</summary>
+    public HoraCalculada Calculada { get; set; }
+
+    /// <summary>trip_id da viagem com este horário (GTFS / tempo real). Por agora só é guardado.</summary>
+    [StringLength(100), Display(Name = "trip_id")]
+    public string? TripId { get; set; }
+
+    /// <summary>Vigência: o horário só se realiza entre estas datas (null = sem limite), mesmo que o calendário seja mais longo.</summary>
+    [Display(Name = "Início de vigência")]
+    public DateOnly? VigenciaInicio { get; set; }
+
+    [Display(Name = "Fim de vigência")]
+    public DateOnly? VigenciaFim { get; set; }
+
+    public bool Vigente(DateOnly d) => (VigenciaInicio is null || d >= VigenciaInicio) && (VigenciaFim is null || d <= VigenciaFim);
+
     public OrigemHorario Origem { get; set; }
     public DateTime RegistadoEm { get; set; } = DateTime.UtcNow;
+
+    /// <summary>Sequência de paragens deste horário.</summary>
+    public List<PercursoParagem> Percurso { get; set; } = [];
+    public List<CirculacaoDia> Dias { get; set; } = [];
+}
+
+public class PercursoParagem
+{
+    public int HorarioId { get; set; }
+    public Horario? Horario { get; set; }
+    public int Sequencia { get; set; }
+    public int ParagemId { get; set; }
+    public Paragem? Paragem { get; set; }
 }

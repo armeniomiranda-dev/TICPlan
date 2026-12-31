@@ -1,4 +1,5 @@
 using AppTIC.Web.Data;
+using AppTIC.Web.Models.Domain;
 using Microsoft.EntityFrameworkCore;
 
 namespace AppTIC.Web.Services;
@@ -47,16 +48,15 @@ public class RotacoesTerminal(ApplicationDbContext db, IConfiguration config)
         var dias = await q.Select(d => new
         {
             d.Data, d.CirculacaoId, d.Circulacao!.ViagemId, d.Circulacao.OperadorId, d.Circulacao.TempoEmbarqueMinutos,
-            Periodo = d.Circulacao.HorariosTic.Where(h => h.DataInicio <= d.Data && d.Data <= h.DataFim)
-                .Select(h => new { h.Chegada, h.Partida }).FirstOrDefault(),
-            d.Circulacao.Chegada, d.Circulacao.Partida
+            d.Horario!.Chegada, d.Horario.Partida, d.Horario.Calculada
         }).ToListAsync(ct);
 
         var chegadas = new List<ExtremoViagem>();
         var partidas = new List<ExtremoViagem>();
         foreach (var d in dias)
         {
-            var (chegada, partida) = d.Periodo is { } p ? (p.Chegada, p.Partida) : (d.Chegada, d.Partida);
+            var chegada = d.Calculada == HoraCalculada.Chegada ? null : d.Chegada;
+            var partida = d.Calculada == HoraCalculada.Partida ? null : d.Partida;
             // Só interessam as que terminam no TIC (só chegada) ou começam no TIC (só partida).
             if (chegada is { } c && partida is null)
                 chegadas.Add(new ExtremoViagem(d.CirculacaoId, d.ViagemId, d.OperadorId, d.Data.ToDateTime(c), d.TempoEmbarqueMinutos));

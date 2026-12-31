@@ -699,7 +699,7 @@
     document.querySelectorAll('[data-avancar]').forEach(b => b.addEventListener('click', () => definirHora(horaAtual() + Number(b.dataset.avancar))));
     document.querySelectorAll('[data-cenario]').forEach(b => b.addEventListener('click', () => cenario(b.dataset.cenario)));
     el('op-reiniciar').addEventListener('click', async () => {
-        if (!confirm('Apagar todas as entradas e saídas simuladas deste dia? O plano de viaturas mantém-se.')) return;
+        if (!await appTic.confirmar('Apagar todas as entradas e saídas simuladas deste dia? O plano de viaturas mantém-se.')) return;
         try { const r = await post(raiz.dataset.reiniciar, { data: dataAtual() }); el('op-resultado').replaceChildren(); el('op-ultima-saida').replaceChildren(); el('op-contingencia').replaceChildren(); await carregar(); msg(`${r.removidas} estadias apagadas.`); }
         catch (e) { msg(e.message, true); }
     });

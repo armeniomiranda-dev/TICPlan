@@ -1,6 +1,6 @@
 @model EncaixePainel
 @* Verificação de encaixe de um pedido pendente (Admin): cabe no planeamento otimizado? Que horários servem? *@
-<div class="card mb-3 encaixe-painel" id="encaixePainel" style="max-width: 1200px"
+<div class="card mb-3 encaixe-painel @(Model.SoConsulta ? "so-consulta" : "")" id="encaixePainel" style="max-width: 1200px"
      data-url="@Url.Action("EncaixePedido", "Pedidos", new { id = Model.PedidoId })">
     <div class="card-header d-flex flex-wrap align-items-center gap-2">
         <span class="fw-semibold"><i class="bi bi-calendar2-check"></i> Cabe no planeamento?</span>

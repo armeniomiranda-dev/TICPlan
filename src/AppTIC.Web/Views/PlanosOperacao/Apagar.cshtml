@@ -1,0 +1,69 @@
+@model ApagarPlanoVm
+@{
+    var p = Model.Plano;
+    var n = Model.Partes;
+    ViewData["Title"] = $"Apagar – plano {p.Codigo}";
+}
+<div class="page-header">
+    <h1>Apagar <span class="text-primary">@p.Codigo</span> <small class="text-muted fs-5">@(p.Operador?.Abreviatura ?? p.Operador?.Designacao)</small></h1>
+    <a class="btn btn-outline-secondary" asp-action="Details" asp-route-id="@p.Id">Voltar</a>
+</div>
+
+<div class="row g-3">
+    <div class="col-lg-6">
+        <form method="post" asp-action="ApagarPartes" asp-route-id="@p.Id" class="card h-100" id="formPartes" data-desativar="true"
+              data-confirmar="Enviar as partes escolhidas do plano @p.Codigo para o caixote de lixo? Pode restaurá-las.">
+            <div class="card-header"><strong>Só algumas partes</strong></div>
+            <div class="card-body">
+                <p class="small text-muted">
+                    O plano e as suas @n.Circulacoes.ToString("N0") circulação(ões) mantêm-se. Depois importe o Excel corrigido e escolha só estas partes.
+                </p>
+                <div class="form-check mb-2">
+                    <input class="form-check-input" type="checkbox" name="partes" id="pHorarios" value="@PartesPlano.Horarios" />
+                    <label class="form-check-label" for="pHorarios">Horários <span class="text-muted">(@n.Horarios.ToString("N0"))</span></label>
+                    <div class="form-text mt-0">Leva também os percursos e os calendários, que dependem do horário.</div>
+                </div>
+                <div class="form-check mb-2">
+                    <input class="form-check-input" type="checkbox" name="partes" id="pPercursos" value="@PartesPlano.Percursos" />
+                    <label class="form-check-label" for="pPercursos">Percursos <span class="text-muted">(@n.Percursos.ToString("N0"))</span></label>
+                </div>
+                <div class="form-check mb-2">
+                    <input class="form-check-input" type="checkbox" name="partes" id="pCalendarios" value="@PartesPlano.Calendarios" />
+                    <label class="form-check-label" for="pCalendarios">Calendários <span class="text-muted">(@n.Dias.ToString("N0") dias de circulação)</span></label>
+                </div>
+                <div class="alert alert-info small py-2 mb-0">
+                    <i class="bi bi-info-circle"></i> Vai para o caixote de lixo, incluindo o que foi editado à mão (horas, vigências e regras de calendário), e pode ser restaurado.
+                    Para apenas corrigir valores não é preciso apagar: importar as mesmas partes substitui-os e mantém as horas editadas à mão.
+                </div>
+            </div>
+            <div class="card-footer"><button type="submit" class="btn btn-outline-danger" id="btnPartes" disabled><i class="bi bi-trash3"></i> Enviar as partes escolhidas para o caixote de lixo</button></div>
+        </form>
+    </div>
+    <div class="col-lg-6">
+        <form method="post" asp-action="Apagar" asp-route-id="@p.Id" class="card h-100" data-desativar="true"
+              data-confirmar="Apagar o plano @p.Codigo? Vai para o caixote de lixo: as @n.Circulacoes circulação(ões) deixam de estar visíveis, mas pode restaurá-lo.">
+            <div class="card-header"><strong>Plano completo</strong></div>
+            <div class="card-body small text-muted">
+                O plano vai para o caixote de lixo. As @n.Circulacoes.ToString("N0") circulação(ões), com horários, percursos e calendários, deixam de estar visíveis,
+                mas pode restaurá-lo.
+            </div>
+            <div class="card-footer"><button type="submit" class="btn btn-outline-danger"><i class="bi bi-trash3"></i> Enviar para o caixote de lixo</button></div>
+        </form>
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        (function () {
+            const horarios = document.getElementById('pHorarios');
+            const dependentes = ['pPercursos', 'pCalendarios'].map(id => document.getElementById(id));
+            const botao = document.getElementById('btnPartes');
+            function atualizar() {
+                dependentes.forEach(d => { if (horarios.checked) d.checked = true; d.disabled = horarios.checked; });
+                botao.disabled = !horarios.checked && !dependentes.some(d => d.checked);
+            }
+            document.getElementById('formPartes').addEventListener('change', atualizar);
+            atualizar();
+        })();
+    </script>
+}

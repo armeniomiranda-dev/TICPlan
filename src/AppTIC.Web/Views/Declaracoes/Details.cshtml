@@ -15,7 +15,7 @@
     <div class="d-flex gap-2">
         @if (gerir && circulacoes.Count == 0)
         {
-            <form asp-action="Delete" asp-route-id="@Model.Id" method="post" onsubmit="return confirm('Eliminar esta declaração?')">
+            <form asp-action="Delete" asp-route-id="@Model.Id" method="post" data-confirmar="Eliminar esta declaração?">
                 <button class="btn btn-outline-danger"><i class="bi bi-trash"></i> Eliminar</button>
             </form>
         }
@@ -69,7 +69,7 @@
                                     @if (gerir)
                                     {
                                         <form asp-action="RetirarCirculacao" asp-route-id="@Model.Id" asp-route-circulacaoId="@c.CirculacaoId" method="post"
-                                              onsubmit="return confirm('Retirar a circulação desta declaração?')">
+                                              data-confirmar="Retirar a circulação desta declaração?">
                                             <button class="btn btn-sm btn-link text-danger p-0" title="Retirar da declaração"><i class="bi bi-x-lg"></i></button>
                                         </form>
                                     }

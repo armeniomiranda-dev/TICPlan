@@ -9,7 +9,22 @@ public record ParagemRow(int Id, string Codigo, string Nome, decimal? Latitude, 
 
 public record CirculacaoRow(int Id, string ViagemId, string Operador, string? LinhaId, string? DesignacaoLinha,
     string? Ambito, string? Origem, string? Destino, string? Chegada, string? Partida, int NumDias,
-    DateTime? Primeiro, DateTime? Ultimo, DateTime? AutorizacaoValidade, string? Dono, int? Importacao = null);
+    DateTime? Primeiro, DateTime? Ultimo, DateTime? AutorizacaoValidade, string? Dono, int? Importacao = null, string? TripIds = null);
+
+/// <summary>Linha da lista de calendários (colunas como as das Frequências).</summary>
+
+/// <summary>Horário que se pode escolher num calendário. Servico = da circulação aberta (nos planos de todos os anos).</summary>
+public record CalendarioHorarioItem(int Id, string ViagemId, string Operador, string Linha, string Horario, string Horas, int? Ano, bool Servico, string? Vigencia);
+
+/// <summary>Horário no detalhe da circulação.</summary>
+public record HorarioItem(int Id, string Codigo, string? Designacao, string? Chegada, string? Partida, string? TripId, string Origem, string Cor,
+    bool EmVigor, int Dias, string? Primeiro, string? Ultimo, IReadOnlyList<HorarioParagem> Percurso, int Ocultas, IReadOnlyList<HorarioCalendario> Calendarios,
+    string Vigencia, string? VigenciaInicio, string? VigenciaFim, string Calculada);
+public record HorarioParagem(int Id, string Text, bool Tic);
+public record HorarioCalendario(int Id, string Descricao, string Periodo);
+
+/// <summary>Calendário no detalhe da circulação: período, dias da semana, recorrência e feriados.</summary>
+public record CalendarioResumo(int Id, string Descricao, string Periodo, string Dias, string Recorrencia, string Feriados, string Horarios, int OutrasCirculacoes);
 
 public record GtfsFeedRow(int Id, string Nome, string? Operador, string Ficheiro, double TamanhoMb, string Estado,
     DateTime? DataInicio, DateTime? DataFim, int NumRotas, int NumViagens, int NumViagensTic, DateTime CriadoEm, string? Dono);
@@ -59,6 +74,13 @@ public record DeclaracaoAnoCirculacaoRow(int DeclaracaoId, string Codigo, int An
 public record CirculacaoOpcao(int Value, string Text, string Grupo);
 
 /// <summary>Plano de operação com contagens (lista de planos e caixote de lixo).</summary>
+/// <summary>Página de apagar um plano (completo ou só algumas partes).</summary>
+public record ApagarPlanoVm(AppTIC.Web.Models.Domain.PlanoOperacao Plano, AppTIC.Web.Services.ContagemPartes Partes);
+
+/// <summary>Partes de um plano (horários, percursos, calendários) no caixote de lixo.</summary>
+public record PartesLixoRow(int Id, AppTIC.Web.Models.Domain.PlanoOperacao Plano, AppTIC.Web.Models.Domain.PartesPlano Partes,
+    AppTIC.Web.Services.ContagemPartes Contagem, DateTime ApagadoEm, string? ApagadoPor);
+
 public record PlanoResumo(AppTIC.Web.Models.Domain.PlanoOperacao Plano, int Circulacoes, int Operadores, int Importacoes);
 
 /// <summary>Importação de um plano de operação.</summary>

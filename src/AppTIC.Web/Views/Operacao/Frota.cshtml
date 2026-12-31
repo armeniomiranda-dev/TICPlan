@@ -67,7 +67,7 @@
                     <button type="submit" class="btn btn-sm btn-primary"><i class="bi bi-plus-lg"></i> Carregar</button>
                 </form>
                 <form method="post" asp-action="FrotaImportar" class="mt-3 pt-2 border-top"
-                      onsubmit="return confirm('Repor a lista de referência? Acrescenta e atualiza as matrículas dessa lista.');">
+                      data-confirmar="Repor a lista de referência? Acrescenta e atualiza as matrículas dessa lista.">
                     <button type="submit" name="referencia" value="true" class="btn btn-sm btn-outline-secondary" title="Volta a carregar a lista de referência incluída na aplicação"><i class="bi bi-arrow-repeat"></i> Repor lista de referência</button>
                 </form>
             </div>
@@ -159,7 +159,7 @@
         const editAutTexto = () => { document.getElementById('editar-autorizada-texto').textContent = editAut.checked ? 'Sim' : 'Não'; };
         editAut.addEventListener('change', editAutTexto);
 
-        document.getElementById('frota-tabela').addEventListener('click', e => {
+        document.getElementById('frota-tabela').addEventListener('click', async e => {
             const editar = e.target.closest('.frota-editar');
             if (editar) {
                 const d = editar.dataset;
@@ -173,7 +173,7 @@
                 return;
             }
             const apagar = e.target.closest('.frota-apagar');
-            if (apagar && confirm(`Apagar a matrícula ${apagar.dataset.matricula} de ${apagar.dataset.operador}?`)) {
+            if (apagar && await appTic.confirmar(`Apagar a matrícula ${apagar.dataset.matricula} de ${apagar.dataset.operador}?`)) {
                 const f = document.getElementById('frota-apagar-form');
                 f.elements.id.value = apagar.dataset.id;
                 f.submit();

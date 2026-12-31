@@ -298,7 +298,7 @@
     }
 
     async function gerar(substituir) {
-        if (substituir && !confirm('Substituir todo o plano de viaturas deste dia por um gerado automaticamente?')) return;
+        if (substituir && !await appTic.confirmar('Substituir todo o plano de viaturas deste dia por um gerado automaticamente?')) return;
         msg('A gerar o plano de viaturas…');
         try {
             const r = await post(raiz.dataset.gerar, { data: dataAtual(), substituir });
@@ -323,7 +323,7 @@
     el('op-gerar').addEventListener('click', () => gerar(false));
     el('op-gerar-tudo').addEventListener('click', () => gerar(true));
     el('op-limpar').addEventListener('click', async () => {
-        if (!confirm('Apagar todas as matrículas planeadas deste dia?')) return;
+        if (!await appTic.confirmar('Apagar todas as matrículas planeadas deste dia?')) return;
         try { const r = await post(raiz.dataset.limpar, { data: dataAtual() }); await sim.recarregar(); carregarEnvio(true); msg(`${r.removidas} matrículas retiradas do plano.`); }
         catch (e) { msg(e.message, true); }
     });

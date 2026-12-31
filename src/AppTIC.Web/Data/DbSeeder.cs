@@ -15,7 +15,13 @@ public static class DbSeeder
         var logger = sp.GetRequiredService<ILoggerFactory>().CreateLogger("DbSeeder");
 
         if (config.GetValue("Database:MigrateOnStartup", true))
-            await sp.GetRequiredService<ApplicationDbContext>().Database.MigrateAsync();
+        {
+            // As migrações que transformam dados podem demorar mais do que os 30 s por omissão.
+            var migracao = sp.GetRequiredService<ApplicationDbContext>().Database;
+            migracao.SetCommandTimeout(TimeSpan.FromMinutes(10));
+            await migracao.MigrateAsync();
+            migracao.SetCommandTimeout((int?)null);
+        }
 
         // Frota de referência do TIC (simulação de operação): só quando ainda não há nenhuma viatura.
         if (!await sp.GetRequiredService<ApplicationDbContext>().Viaturas.AnyAsync())

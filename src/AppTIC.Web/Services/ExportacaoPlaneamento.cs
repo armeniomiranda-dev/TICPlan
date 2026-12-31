@@ -80,11 +80,6 @@ public class ExportacaoPlaneamento(ApplicationDbContext db, IConfiguration confi
         var emFeriado = (await db.CirculacaoDias.AsNoTracking().Where(d => ids.Contains(d.CirculacaoId) && feriados.Contains(d.Data))
             .Select(d => d.CirculacaoId).Distinct().ToListAsync(ct)).ToHashSet();
 
-        var periodos = (await db.CirculacaoHorariosTic.AsNoTracking()
-                .Where(h => ids.Contains(h.CirculacaoId) && h.DataInicio <= ate && h.DataFim >= de.AddDays(-1))
-                .Select(h => new { h.CirculacaoId, h.DataInicio, h.DataFim, h.Chegada, h.Partida }).ToListAsync(ct))
-            .ToLookup(h => h.CirculacaoId);
-
         var dsemanas = new Dictionary<int, string>();
         // Por blocos de um mês, para não carregar um ano inteiro de dias de uma vez.
         for (var inicio = de; inicio <= ate; inicio = inicio.AddMonths(1))
@@ -95,15 +90,13 @@ public class ExportacaoPlaneamento(ApplicationDbContext db, IConfiguration confi
             var desde = inicio.AddDays(-1);
             var dias = await db.CirculacaoDias.AsNoTracking()
                 .Where(d => ids.Contains(d.CirculacaoId) && d.Data >= desde && d.Data <= fim)
-                .Select(d => new { d.CirculacaoId, d.Data }).ToListAsync(ct);
+                .Select(d => new { d.CirculacaoId, d.Data, d.Horario!.Chegada, d.Horario.Partida, d.Horario.Calculada }).ToListAsync(ct);
 
             var linhas = new List<LinhaPlaneamento>();
             foreach (var d in dias)
             {
                 var c = infos[d.CirculacaoId];
-                var p = periodos[c.Id].FirstOrDefault(h => h.DataInicio <= d.Data && d.Data <= h.DataFim);
-                var (chegada, partida) = p is not null ? (p.Chegada, p.Partida) : (c.Chegada, c.Partida);
-                if (OcupacaoTerminal.Permanencia(d.Data, chegada, partida, c.TempoEmbarque ?? permanenciaPorOmissao) is not { } perm) continue;
+                if (OcupacaoTerminal.Permanencia(d.Data, d.Chegada, d.Partida, c.TempoEmbarque ?? permanenciaPorOmissao, d.Calculada) is not { } perm) continue;
                 var saida = DateOnly.FromDateTime(perm.Fim);
                 if (saida < inicio || saida > fim) continue;
                 var lim = limites.GetValueOrDefault(c.Id);

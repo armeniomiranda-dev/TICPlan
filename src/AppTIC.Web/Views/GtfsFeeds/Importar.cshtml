@@ -113,7 +113,7 @@ else if (lotes.Count > 0)
         </table>
         <div class="card-footer d-flex gap-2">
             <button type="submit" class="btn btn-primary" @(Model.Rotas.Count == 0 ? "disabled" : "")
-                    onclick="@(destino.Confirmacao is { } conf ? $"return confirm('{conf}')" : "")"><i class="bi bi-box-arrow-in-down"></i> @(lote is null ? "Importar rotas selecionadas" : $"Voltar a importar na importação #{lote.Id}")
+                    data-confirmar="@destino.Confirmacao"><i class="bi bi-box-arrow-in-down"></i> @(lote is null ? "Importar rotas selecionadas" : $"Voltar a importar na importação #{lote.Id}")
                 (@destino.Resumo)</button>
             <a class="btn btn-outline-secondary" asp-action="Details" asp-route-id="@feed.Id">Cancelar</a>
         </div>

@@ -19,6 +19,22 @@ public enum ModoPlano
     [Display(Name = "Importar para o plano selecionado")] ImportarNoSelecionado = 1
 }
 
+/// <summary>Partes de um plano que se podem apagar ou importar do Excel em separado.</summary>
+[Flags]
+public enum PartesPlano
+{
+    Nenhuma = 0,
+    /// <summary>Operadores em falta, circulações novas e dados gerais das existentes (só na importação).</summary>
+    [Display(Name = "Operadores e circulações")] Circulacoes = 1,
+    /// <summary>Só na importação: as paragens são comuns a todos os planos.</summary>
+    [Display(Name = "Paragens")] Paragens = 2,
+    [Display(Name = "Horários")] Horarios = 4,
+    [Display(Name = "Percursos")] Percursos = 8,
+    [Display(Name = "Calendários")] Calendarios = 16,
+    Servico = Horarios | Percursos | Calendarios,
+    Todas = Circulacoes | Paragens | Servico
+}
+
 /// <summary>
 /// Plano de operação de um operador (ou do seu grupo) para um ano civil (1 jan – 31 dez). Agrupa as circulações
 /// importadas (GTFS/Excel) ou criadas à mão desse titular. Código TIC-Ano-Operador-Numero: o número é sequencial por
@@ -75,6 +91,27 @@ public class PlanoOperacao
 
     public static DateOnly InicioAno(int ano) => new(ano, 1, 1);
     public static DateOnly FimAno(int ano) => new(ano, 12, 31);
+}
+
+/// <summary>
+/// Horários, percursos e/ou calendários apagados de um plano, no caixote de lixo: cópia do que foi apagado, para restaurar.
+/// </summary>
+public class PlanoParteLixo
+{
+    public int Id { get; set; }
+    public int PlanoOperacaoId { get; set; }
+    public PlanoOperacao? PlanoOperacao { get; set; }
+    public PartesPlano Partes { get; set; }
+
+    public int Horarios { get; set; }
+    public int Percursos { get; set; }
+    public int Dias { get; set; }
+
+    /// <summary>PartesLixoConteudo em JSON comprimido (gzip).</summary>
+    public byte[] Conteudo { get; set; } = [];
+
+    public DateTime ApagadoEm { get; set; } = DateTime.UtcNow;
+    [StringLength(256)] public string? ApagadoPor { get; set; }
 }
 
 /// <summary>Plano de destino escolhido numa importação.</summary>

@@ -1,5 +1,6 @@
 @model List<PlanoResumo>
 @{
+    var partes = (List<PartesLixoRow>)ViewBag.Partes;
     ViewData["Title"] = "Caixote de lixo – planos de operação";
 }
 <div class="page-header">
@@ -14,7 +15,8 @@
     As importações Excel mantêm-se, porque podem ter circulações de outros operadores. Não pode ser desfeito.
 </p>
 
-<div class="card">
+<h2 class="h5">Planos completos</h2>
+<div class="card mb-3">
     <table class="table table-sm table-hover mb-0 small align-middle">
         <thead>
             <tr>
@@ -48,7 +50,53 @@
             }
             @if (Model.Count == 0)
             {
-                <tr><td colspan="8" class="text-muted text-center py-3">O caixote de lixo está vazio.</td></tr>
+                <tr><td colspan="8" class="text-muted text-center py-3">Não há planos no caixote de lixo.</td></tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+<h2 class="h5">Partes de planos</h2>
+<p class="text-muted small">
+    Horários, percursos e calendários retirados de um plano. <strong>Restaurar</strong> repõe-nos como estavam;
+    se o plano já tiver outros, esses passam para o caixote de lixo. Apagar um plano definitivamente apaga também as suas partes.
+</p>
+<div class="card">
+    <table class="table table-sm table-hover mb-0 small align-middle">
+        <thead>
+            <tr><th>Plano</th><th>Operador / grupo</th><th>Partes</th><th>Conteúdo</th><th>Apagado</th><th></th></tr>
+        </thead>
+        <tbody>
+            @foreach (var r in partes)
+            {
+                <tr>
+                    <td><a asp-action="Details" asp-route-id="@r.Plano.Id" class="fw-semibold">@r.Plano.Codigo</a></td>
+                    <td>@(r.Plano.Operador?.Abreviatura ?? r.Plano.Operador?.Designacao)</td>
+                    <td>@r.Partes.Descrever()</td>
+                    <td>@r.Contagem.Descrever(r.Partes)</td>
+                    <td>@r.ApagadoEm.ToLocalTime().ToString("dd/MM/yyyy HH:mm") @r.ApagadoPor</td>
+                    <td class="text-end text-nowrap">
+                        @if (r.Plano.Estado == EstadoPlano.Lixo)
+                        {
+                            <span class="text-muted me-2">Restaure primeiro o plano</span>
+                        }
+                        else
+                        {
+                            <form method="post" asp-action="RestaurarPartes" asp-route-id="@r.Id" class="d-inline" data-desativar="true"
+                                  data-confirmar="Restaurar @r.Partes.Descrever() do plano @r.Plano.Codigo? Os que o plano tiver agora passam para o caixote de lixo.">
+                                <button type="submit" class="btn btn-sm btn-outline-success" title="Restaurar"><i class="bi bi-arrow-counterclockwise"></i> Restaurar</button>
+                            </form>
+                        }
+                        <button type="button" class="btn btn-sm btn-danger" title="Apagar definitivamente"
+                                onclick="appTic.postConfirm('@Url.Action("EliminarPartesDefinitivamente", new { id = r.Id })', 'Apagar DEFINITIVAMENTE estas partes do plano @r.Plano.Codigo? Esta operação não pode ser desfeita.')">
+                            <i class="bi bi-x-octagon"></i> Apagar definitivamente
+                        </button>
+                    </td>
+                </tr>
+            }
+            @if (partes.Count == 0)
+            {
+                <tr><td colspan="6" class="text-muted text-center py-3">Não há partes de planos no caixote de lixo.</td></tr>
             }
         </tbody>
     </table>

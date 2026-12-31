@@ -1,10 +1,48 @@
 // Utilitários partilhados MobtTIC.
+let modalAberto = Promise.resolve();
+
+function mostrarModal(opcoes) {
+    const { mensagem, titulo = 'Confirmar', cancelar = 'Cancelar', ...resto } = typeof opcoes === 'string' ? { mensagem: opcoes } : opcoes;
+    const verbo = mensagem.match(/^\p{Lu}\p{Ll}*[aei]r(?=\s)/u)?.[0];
+    const botao = resto.botao ?? verbo ?? 'Confirmar';
+    const classe = resto.classe ?? (/^(Eliminar|Apagar|Retirar|Desfazer|Desmarcar|Substituir|Repor)$/.test(verbo) ? 'btn-danger' : 'btn-primary');
+    const el = document.getElementById('modalConfirmar'), ok = document.getElementById('confirmarOk');
+    document.getElementById('confirmarTitulo').textContent = titulo;
+    document.getElementById('confirmarMensagem').textContent = mensagem;
+    document.getElementById('confirmarCancelar').textContent = cancelar ?? '';
+    document.getElementById('confirmarCancelar').classList.toggle('d-none', !cancelar);
+    ok.textContent = botao;
+    ok.className = `btn ${classe}`;
+    const modal = bootstrap.Modal.getOrCreateInstance(el);
+    return new Promise(resolve => {
+        let resposta = false;
+        const aoOk = () => { resposta = true; modal.hide(); };
+        ok.disabled = true; // o Bootstrap ignora hide() enquanto o modal está a abrir
+        ok.addEventListener('click', aoOk);
+        el.addEventListener('shown.bs.modal', () => { ok.disabled = false; ok.focus(); }, { once: true });
+        el.addEventListener('hidden.bs.modal', () => { ok.removeEventListener('click', aoOk); resolve(resposta); }, { once: true });
+        modal.show();
+    });
+}
+
 window.appTic = {
     token: () => document.querySelector('meta[name="request-verification-token"]').content,
 
+    // Confirmação no modal #modalConfirmar (_Layout), em vez do confirm() do browser. Resolve true se confirmar.
+    // Aceita só a mensagem: o botão fica com o verbo por que ela começa ("Eliminar este registo?" → Eliminar), a vermelho se destruir dados.
+    // Um de cada vez: se já houver um aberto (ex.: erro de um pedido em curso), o seguinte espera que feche.
+    confirmar: function (opcoes) {
+        const resposta = modalAberto.then(() => mostrarModal(opcoes));
+        modalAberto = resposta.catch(() => { }); // uma falha não pode bloquear os seguintes
+        return resposta;
+    },
+
+    // Erro ou aviso no mesmo modal, só com o botão Fechar, em vez do alert() do browser.
+    avisar: (mensagem, titulo = 'Aviso') => appTic.confirmar({ mensagem, titulo, botao: 'Fechar', classe: 'btn-primary', cancelar: null }),
+
     // Submete um POST (com token anti-forgery) após confirmação. Usado pelos botões "Eliminar" nas grelhas.
-    postConfirm: function (url, message) {
-        if (message && !confirm(message)) return;
+    postConfirm: async function (url, message) {
+        if (message && !await appTic.confirmar(message)) return;
         const form = document.createElement('form');
         form.method = 'post';
         form.action = url;
@@ -40,6 +78,24 @@ document.addEventListener('click', function (e) {
     if (!el) return;
     e.preventDefault();
     appTic.postConfirm(el.dataset.postUrl, el.dataset.confirm);
+});
+
+// Formulários com data-confirmar (no form ou no botão que submete): pede confirmação e só depois submete.
+// data-desativar: desativa os botões ao submeter, para não enviar duas vezes.
+let submissaoConfirmada = null;
+document.addEventListener('submit', async function (e) {
+    if (e.defaultPrevented) return;
+    const form = e.target, botao = e.submitter;
+    const mensagem = botao?.dataset.confirmar || form.dataset.confirmar;
+    if (mensagem && submissaoConfirmada !== form) {
+        e.preventDefault();
+        if (!await appTic.confirmar(mensagem)) return;
+        submissaoConfirmada = form;
+        try { form.requestSubmit(botao); } finally { submissaoConfirmada = null; }
+        return;
+    }
+    // Só depois de o browser recolher os dados: um botão desativado não envia o seu name/value.
+    if ('desativar' in form.dataset) setTimeout(() => form.querySelectorAll('button[type=submit]').forEach(b => { b.disabled = true; }));
 });
 
 // Textos das grelhas Syncfusion em português (substitui os textos por omissão en-US, sem exigir dados CLDR).

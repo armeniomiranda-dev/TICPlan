@@ -72,6 +72,11 @@ builder.Services.AddScoped<GtfsImportService>();
 builder.Services.AddScoped<ImportacaoService>();
 builder.Services.AddScoped<PlanoOperacaoService>();
 builder.Services.AddScoped<GeracaoPlanoService>();
+builder.Services.AddScoped<PartesLixoService>();
+builder.Services.AddScoped<PedidoDiasService>();
+builder.Services.AddScoped<TempoRealAcesso>();
+builder.Services.AddScoped<CalendarioService>();
+builder.Services.AddHttpClient<FeriadosService>(http => http.Timeout = TimeSpan.FromSeconds(30));
 builder.Services.AddScoped<ExcelImportService>();
 builder.Services.AddScoped<NumeracaoService>();
 builder.Services.AddScoped<ExportacaoPlaneamento>();
@@ -268,25 +273,27 @@ terminalApi.MapPost("/partida/{id}", (string id, ITerminalStateStore store) =>
         ? Results.Ok(new { Mensagem = $"Autocarro {id} concluiu viagem e libertou o cais." })
         : Results.NotFound(new { Mensagem = "Autocarro não encontrado ou já concluído." }));
 
+// Cada utilizador só recebe os dados do seu operador; o Admin recebe todos (TempoRealAcesso).
 // FlixBus em tempo real: último estado em cache (atualizado pelo FlixbusRealtimeWorker).
-app.MapGet("/api/flixbus/tic", (FlixbusRealtimeStore store) => Results.Ok(store.Atual))
+app.MapGet("/api/flixbus/tic", async (TempoRealAcesso acesso, CancellationToken ct) => Results.Ok(await acesso.FlixbusAsync(ct)))
     .RequireAuthorization();
 
 // STCP em tempo real: autocarros das viagens que param no TIC (cache do StcpRealtimeWorker).
-app.MapGet("/api/stcp/tic", (StcpRealtimeStore store) => Results.Ok(store.Atual))
+app.MapGet("/api/stcp/tic", async (TempoRealAcesso acesso, CancellationToken ct) => Results.Ok(await acesso.StcpAsync(ct)))
     .RequireAuthorization();
-app.MapGet("/api/cp/tic", (CpRealtimeStore store) => Results.Ok(store.Atual))
+app.MapGet("/api/cp/tic", async (TempoRealAcesso acesso, CancellationToken ct) => Results.Ok(await acesso.CpAsync(ct)))
     .RequireAuthorization();
-app.MapGet("/api/metro/tic", (MetroRealtimeStore store) => Results.Ok(store.Atual))
+app.MapGet("/api/metro/tic", async (TempoRealAcesso acesso, CancellationToken ct) => Results.Ok(await acesso.MetroAsync(ct)))
     .RequireAuthorization();
 // Rasto dos últimos 10 min por veículo: { "stcp:1832": [[lon, lat, unixSeg], ...], ... }
-app.MapGet("/api/tempo-real/rastos", (RastoStore rastos) => Results.Ok(rastos.Obter().ToDictionary(
+app.MapGet("/api/tempo-real/rastos", async (TempoRealAcesso acesso, CancellationToken ct) => Results.Ok((await acesso.RastosAsync(ct)).ToDictionary(
         r => r.Key, r => r.Value.Select(p => new double[] { p.Longitude, p.Latitude, p.Hora.ToUnixTimeSeconds() }).ToList())))
     .RequireAuthorization();
 
 // Traçado de uma viagem FlixBus (polylines codificadas), pedido pelo mapa ao clicar num autocarro.
-app.MapGet("/api/flixbus/rota/{rideUuid}", async (string rideUuid, FlixbusClient client, CancellationToken ct) =>
-    Guid.TryParse(rideUuid, out _)
+app.MapGet("/api/flixbus/rota/{rideUuid}", async (string rideUuid, FlixbusClient client, TempoRealAcesso acesso, CancellationToken ct) =>
+    !(await acesso.FontesAsync(ct)).HasFlag(FontesTempoReal.Flixbus) ? Results.NotFound()
+    : Guid.TryParse(rideUuid, out _)
         ? Results.Ok(await client.ObterRotaAsync(rideUuid, ct))
         : Results.BadRequest(new { Mensagem = "Identificador de viagem inválido." }))
     .RequireAuthorization();

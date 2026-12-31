@@ -25,10 +25,7 @@
         }
         else
         {
-            <button type="button" class="btn btn-outline-danger"
-                    onclick="appTic.postConfirm('@Url.Action("Apagar", new { id = p.Id })', 'Apagar o plano @p.Codigo? Vai para o caixote de lixo: as @Model.Circulacoes circulação(ões) deixam de estar visíveis, mas pode restaurá-lo.')">
-                <i class="bi bi-trash"></i> Apagar
-            </button>
+            <a class="btn btn-outline-danger" asp-action="Apagar" asp-route-id="@p.Id"><i class="bi bi-trash"></i> Apagar…</a>
         }
         <a class="btn btn-outline-secondary" asp-action="@(p.Estado == EstadoPlano.Lixo ? "Lixo" : "Index")">Voltar</a>
     </div>

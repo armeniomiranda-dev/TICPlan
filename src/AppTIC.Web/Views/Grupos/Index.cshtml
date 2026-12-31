@@ -29,7 +29,7 @@
                         <td class="text-end text-nowrap">
                             <a class="btn btn-sm btn-outline-primary" asp-action="Edit" asp-route-id="@g.Id" title="Editar"><i class="bi bi-pencil"></i></a>
                             <form asp-action="Delete" asp-route-id="@g.Id" method="post" class="d-inline"
-                                  onsubmit="return confirm('Desfazer este grupo? Os operadores saem do grupo.')">
+                                  data-confirmar="Desfazer este grupo? Os operadores saem do grupo.">
                                 <button class="btn btn-sm btn-outline-danger" title="Desfazer grupo"><i class="bi bi-trash"></i></button>
                             </form>
                         </td>

@@ -13,12 +13,13 @@ namespace AppTIC.Web.Controllers;
 /// Planos de operação anuais (TIC-Ano-Numero): gerar a partir das circulações, consulta, apagar (para o caixote de lixo), restaurar e apagar definitivamente.
 /// </summary>
 [Authorize(Roles = Roles.Admin)]
-public class PlanosOperacaoController(ApplicationDbContext db, PlanoOperacaoService planos, GeracaoPlanoService geracao) : Controller
+public class PlanosOperacaoController(ApplicationDbContext db, PlanoOperacaoService planos, GeracaoPlanoService geracao, PartesLixoService partesLixo) : Controller
 {
     /// <summary>Planos por ano; o plano geral de cada ano é a soma dos planos em vigor dos operadores/grupos.</summary>
     public async Task<IActionResult> Index(int? ano, CancellationToken ct)
     {
-        ViewBag.NoLixo = await db.PlanosOperacao.CountAsync(p => p.Estado == EstadoPlano.Lixo, ct);
+        ViewBag.NoLixo = await db.PlanosOperacao.CountAsync(p => p.Estado == EstadoPlano.Lixo, ct)
+            + await db.PlanoPartesLixo.CountAsync(ct);
         ViewBag.SemPlano = await db.Circulacoes.CountAsync(c => c.PlanoOperacaoId == null, ct);
         ViewBag.Anos = await db.PlanosOperacao.Where(p => p.Estado != EstadoPlano.Lixo).Select(p => p.Ano).Distinct()
             .OrderByDescending(a => a).ToListAsync(ct);
@@ -67,9 +68,12 @@ public class PlanosOperacaoController(ApplicationDbContext db, PlanoOperacaoServ
         }
     }
 
-    /// <summary>Caixote de lixo: planos apagados, que podem ser restaurados ou apagados definitivamente.</summary>
-    public async Task<IActionResult> Lixo(CancellationToken ct) =>
-        View(await ResumosAsync(p => p.Estado == EstadoPlano.Lixo, ct));
+    /// <summary>Caixote de lixo: planos e partes de planos apagados, que podem ser restaurados ou apagados definitivamente.</summary>
+    public async Task<IActionResult> Lixo(CancellationToken ct)
+    {
+        ViewBag.Partes = await partesLixo.ListarAsync(ct);
+        return View(await ResumosAsync(p => p.Estado == EstadoPlano.Lixo, ct));
+    }
 
     public async Task<IActionResult> Details(int id, CancellationToken ct)
     {
@@ -84,9 +88,39 @@ public class PlanosOperacaoController(ApplicationDbContext db, PlanoOperacaoServ
         return View(resumo);
     }
 
-    /// <summary>Apaga o plano: vai para o caixote de lixo (as circulações deixam de estar visíveis, nada é eliminado).</summary>
-    [HttpPost, ValidateAntiForgeryToken]
+    /// <summary>Escolher o que apagar: o plano completo ou só horários, percursos e/ou calendários. Vai tudo para o caixote de lixo.</summary>
+    [HttpGet]
     public async Task<IActionResult> Apagar(int id, CancellationToken ct)
+    {
+        var plano = await db.PlanosOperacao.Include(p => p.Operador).FirstOrDefaultAsync(p => p.Id == id, ct);
+        if (plano is null) return NotFound();
+        if (plano.Estado == EstadoPlano.Lixo) return RedirectToAction(nameof(Details), new { id });
+        return View(new ApagarPlanoVm(plano, await planos.ContarPartesAsync(id, ct)));
+    }
+
+    /// <summary>Envia só algumas partes do plano para o caixote de lixo; as circulações mantêm-se, para importar de novo o que foi corrigido.</summary>
+    [HttpPost, ValidateAntiForgeryToken]
+    public async Task<IActionResult> ApagarPartes(int id, PartesPlano[] partes, CancellationToken ct)
+    {
+        var plano = await db.PlanosOperacao.FindAsync([id], ct);
+        if (plano is null) return NotFound();
+        try
+        {
+            var (antes, apagadas) = await planos.ApagarPartesAsync(plano, partes.Juntar(), ct);
+            TempData["Ok"] = $"Plano {plano.Codigo}: {apagadas.Descrever()} no caixote de lixo ({antes.Descrever(apagadas)}). As {antes.Circulacoes} circulação(ões) mantêm-se. "
+                + "Pode restaurá-los no caixote de lixo ou importar um Excel só com essas partes.";
+            return RedirectToAction(nameof(Details), new { id });
+        }
+        catch (InvalidDataException ex)
+        {
+            TempData["Erro"] = ex.Message;
+            return RedirectToAction(nameof(Apagar), new { id });
+        }
+    }
+
+    /// <summary>Apaga o plano: vai para o caixote de lixo (as circulações deixam de estar visíveis, nada é eliminado).</summary>
+    [HttpPost, ActionName(nameof(Apagar)), ValidateAntiForgeryToken]
+    public async Task<IActionResult> ApagarCompleto(int id, CancellationToken ct)
     {
         var plano = await db.PlanosOperacao.FindAsync([id], ct);
         if (plano is null) return NotFound();
@@ -104,6 +138,33 @@ public class PlanosOperacaoController(ApplicationDbContext db, PlanoOperacaoServ
         TempData["Ok"] = $"Plano {plano.Codigo} restaurado: {estado.DisplayName().ToLowerInvariant()}"
             + (estado == EstadoPlano.Substituido ? $" (o operador/grupo já tem outro plano em vigor em {plano.Ano})." : ".");
         return RedirectToAction(nameof(Details), new { id });
+    }
+
+    /// <summary>Repõe no plano os horários, percursos e/ou calendários que estão no lixo; os atuais vão para o lixo.</summary>
+    [HttpPost, ValidateAntiForgeryToken]
+    public async Task<IActionResult> RestaurarPartes(int id, CancellationToken ct)
+    {
+        try
+        {
+            if (await partesLixo.RestaurarAsync(id, ct) is not { } r) return NotFound();
+            TempData["Ok"] = $"Plano {r.Codigo}: {r.Partes.Descrever()} restaurados."
+                + (r.AtuaisNoLixo ? " Os que o plano tinha foram para o caixote de lixo." : "")
+                + (r.Ignorados > 0 ? $" {r.Ignorados} registo(s) não foram repostos, porque a circulação, o horário ou a paragem já não existe; a cópia continua no caixote de lixo." : "");
+            return RedirectToAction(nameof(Details), new { id = r.PlanoId });
+        }
+        catch (InvalidDataException ex)
+        {
+            TempData["Erro"] = ex.Message;
+            return RedirectToAction(nameof(Lixo));
+        }
+    }
+
+    [HttpPost, ValidateAntiForgeryToken]
+    public async Task<IActionResult> EliminarPartesDefinitivamente(int id, CancellationToken ct)
+    {
+        if (await partesLixo.EliminarAsync(id, ct) is not { } codigo) return NotFound();
+        TempData["Ok"] = $"Plano {codigo}: partes apagadas definitivamente do caixote de lixo.";
+        return RedirectToAction(nameof(Lixo));
     }
 
     /// <summary>Apaga definitivamente um plano que está no lixo (circulações, calendário, importações e ficheiros).</summary>

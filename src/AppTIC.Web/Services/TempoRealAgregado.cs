@@ -107,30 +107,33 @@ public static class TempoRealAgregado
     public const string CorRne = "#d7192d";
 
     /// <summary>
-    /// Autocarros que param na paragem TIC (cais do terminal): FlixBus no TIC, RNE e STCP na paragem TIC3.
+    /// Autocarros que param na paragem TIC (cais do terminal): FlixBus no TIC, STCP na paragem TIC3 e as circulações
+    /// registadas na aplicação (RNE e outros, só com horário).
     /// É o separador "Autocarros TIC" da tabela.
     /// </summary>
     public static bool AutocarroTic(LinhaTempoReal l) =>
         l.Tipo == TipoServico.Autocarro && l.Operador switch
         {
             "FlixBus" => l.Paragem == "TIC",
-            OperadorRne => true,
             "STCP" => string.Equals(l.Paragem, "TIC3", StringComparison.OrdinalIgnoreCase),
-            _ => false
+            _ => !l.TempoReal
         };
 
     /// <summary>
-    /// Circulações da RNE pelo horário registado na aplicação (não há tempo real): hora no TIC do dia <paramref name="dia"/>
+    /// Circulações pelo horário registado na aplicação (não há tempo real): hora no TIC do dia <paramref name="dia"/>
     /// (as passagens trazem os segundos desde a meia-noite desse dia, hora local em <paramref name="fuso"/>).
     /// </summary>
-    public static IEnumerable<LinhaTempoReal> DoPlaneamento(IEnumerable<SimulacaoPassagem> passagens, DateOnly dia, TimeZoneInfo fuso) =>
+    /// <param name="cores">Mostra cada operador com o seu nome e cor; null = todos como "RNE".</param>
+    public static IEnumerable<LinhaTempoReal> DoPlaneamento(IEnumerable<SimulacaoPassagem> passagens, DateOnly dia, TimeZoneInfo fuso,
+        IReadOnlyDictionary<string, string>? cores = null) =>
         passagens.Select(p =>
         {
             var segundos = p.Chega ? p.InicioSegundos : p.FimSegundos;
             var local = dia.ToDateTime(TimeOnly.MinValue).AddSeconds(segundos);
             var hora = new DateTimeOffset(local, fuso.GetUtcOffset(local));
             return new LinhaTempoReal(
-                $"rne:{p.Id}", OperadorRne, TipoServico.Autocarro, p.Linha ?? p.ViagemId, CorRne, "#ffffff",
+                $"{(cores is null ? "rne" : "horario")}:{p.Id}", cores is null ? OperadorRne : p.Operador, TipoServico.Autocarro, p.Linha ?? p.ViagemId,
+                cores is null ? CorRne : cores.GetValueOrDefault(p.Operador, "#6c757d"), "#ffffff",
                 p.Origem, p.Destino, "TIC", $"TIC Campanhã · {p.Operador} · viagem {p.ViagemId} (horário registado)",
                 p.Chega && p.Parte ? "Passagem" : p.Chega ? "Chegada" : "Partida",
                 hora, hora, null, false, null, false, false);

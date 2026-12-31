@@ -52,6 +52,23 @@
     cada um com os tempos da matriz: entrada → cais e cais → saída.
 </p>
 
+<form asp-action="GuardarTempoEmbarque" method="post" class="card mb-3" id="tempo-embarque">
+    <div class="card-header"><i class="bi bi-clock"></i> Tempo de embarque/desembarque na importação do Excel</div>
+    <div class="card-body">
+        <div class="d-flex flex-wrap gap-2 align-items-end">
+            <div>
+                <label class="form-label small" for="tempoEmbarqueMinutos">Tempo (min)</label>
+                <input class="form-control form-control-sm" type="number" step="1" min="1" max="240" id="tempoEmbarqueMinutos" name="tempoEmbarqueMinutos" value="@ViewBag.TempoEmbarque" required />
+            </div>
+            <button type="submit" class="btn btn-sm btn-primary"><i class="bi bi-check-lg"></i> Guardar tempo</button>
+        </div>
+        <p class="small text-muted mt-2 mb-0">
+            Preenche a hora em falta na folha: numa linha que <strong>termina</strong> no TIC (sem partida), partida = chegada + tempo; numa que
+            <strong>inicia</strong> no TIC (sem chegada), chegada = partida − tempo. Vale para as próximas importações.
+        </p>
+    </div>
+</form>
+
 <form asp-action="Guardar" method="post" id="cais-form">
     <div class="card mb-3">
         <div class="card-header d-flex flex-wrap gap-2 align-items-center justify-content-between">
@@ -162,7 +179,7 @@
 
     <div class="d-flex flex-wrap gap-2">
         <button type="submit" class="btn btn-primary"><i class="bi bi-check-lg"></i> Guardar configuração</button>
-        <button type="submit" class="btn btn-outline-danger" form="cais-repor" onclick="return confirm('Repor os cais operacionais e os parâmetros nos valores por omissão?');">Repor valores por omissão</button>
+        <button type="submit" class="btn btn-outline-danger" form="cais-repor" data-confirmar="Repor os cais operacionais e os parâmetros nos valores por omissão?">Repor valores por omissão</button>
     </div>
 </form>
 <form asp-action="Repor" method="post" id="cais-repor"></form>

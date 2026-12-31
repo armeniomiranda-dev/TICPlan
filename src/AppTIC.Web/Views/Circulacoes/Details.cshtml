@@ -4,23 +4,19 @@
     var paragens = (List<LookupItem>)ViewBag.Paragens;
     var paragensTic = (List<LookupItem>)ViewBag.ParagensTic;
     var ticIds = paragensTic.Select(p => int.Parse(p.Value)).ToHashSet();
-    // Só se mostra o percurso a partir da paragem do TIC (inclusive); as anteriores saem ao guardar.
-    var inicio = Math.Max(0, (int)ViewBag.InicioPercurso);
-    var ocultas = (int)ViewBag.InicioPercurso > 0 ? inicio : 0;
-    var percurso = Model.Percurso.OrderBy(p => p.Sequencia).Skip(inicio)
-        .Select(p => new { id = p.ParagemId, text = p.Paragem!.Codigo + " – " + p.Paragem.Nome, tic = ticIds.Contains(p.ParagemId) }).ToList();
-    if (percurso.Count == 0 && paragensTic.Count > 0)
-        percurso.Add(new { id = int.Parse(paragensTic[0].Value), text = paragensTic[0].Text, tic = true });
+    var horarios = (List<HorarioItem>)ViewBag.Horarios;
     var hoje = DateOnly.FromDateTime(DateTime.Today);
     var primeiroDia = (DateOnly?)ViewBag.PrimeiroDia;
     var ultimoDia = (DateOnly?)ViewBag.UltimoDia;
-    var emVigor = HorariosTic.Em(Model.HorariosTic, hoje);
     var novoInicio = primeiroDia is { } pd && pd > hoje ? pd : hoje;
     var novoFim = ultimoDia is { } ud && ud >= novoInicio ? ud : novoInicio.AddYears(1);
     string H(TimeOnly? t) => t?.ToString("HH:mm") ?? "–";
     var diasSemana = new[] { (1, "Seg"), (2, "Ter"), (3, "Qua"), (4, "Qui"), (5, "Sex"), (6, "Sáb"), (0, "Dom") };
     // Só o Admin edita; os utilizadores do operador fazem pedidos de alteração.
     var podeEditar = User.IsInRole(Roles.Admin);
+    // O calendário também é gerido só pelo Admin: os operadores pedem a alteração de dias.
+    var podeCalendario = (bool)ViewBag.PodeCalendario;
+    var calendarios = (List<CalendarioResumo>)ViewBag.Calendarios;
     // Calendário anual, aberto no ano do plano; mostra também os dias do mesmo serviço nos planos de outros anos.
     var outrosAnos = (List<Circulacao>)ViewBag.OutrosAnos;
     var planosServico = outrosAnos.Append(Model).Where(c => c.PlanoOperacao is not null).OrderBy(c => c.PlanoOperacao!.Ano).ToList();
@@ -102,68 +98,135 @@
 </div>
 
 <div class="card mb-3 horario-tic">
-    <div class="card-header"><i class="bi bi-clock-history"></i> Horas no Terminal de Campanhã <span class="text-muted small">(histórico por período)</span></div>
-    <div class="card-body row g-3">
+    <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <span><i class="bi bi-clock-history"></i> Horários <span class="text-muted small">(horas no Terminal de Campanhã e percurso)</span></span>
         @if (podeEditar)
         {
-        <div class="col-lg-4">
-            <p class="small text-muted mb-2">Definir as horas para um período. Os dias desse período deixam de usar o que estava definido; o resto do histórico mantém-se.</p>
-            <div class="row g-2">
-                <div class="col-6"><label class="form-label small mb-0" for="ticInicio">Data de início</label><input type="date" class="form-control form-control-sm" id="ticInicio" value="@novoInicio.ToString("yyyy-MM-dd")" /></div>
-                <div class="col-6"><label class="form-label small mb-0" for="ticFim">Data de fim</label><input type="date" class="form-control form-control-sm" id="ticFim" value="@novoFim.ToString("yyyy-MM-dd")" /></div>
-                <div class="col-6"><label class="form-label small mb-0" for="ticChegada">Chegada</label><input type="time" class="form-control form-control-sm fw-bold" id="ticChegada" value="@Model.Chegada?.ToString("HH:mm")" /></div>
-                <div class="col-6"><label class="form-label small mb-0" for="ticPartida">Partida</label><input type="time" class="form-control form-control-sm fw-bold" id="ticPartida" value="@Model.Partida?.ToString("HH:mm")" /></div>
-                <div class="col-12">
-                    <button type="button" class="btn btn-sm btn-primary" onclick="definirHorarioTic()"><i class="bi bi-check-lg"></i> Guardar horas</button>
-                    <span class="small ms-2" id="ticEstado"></span>
-                </div>
-            </div>
-        </div>
+            <span class="d-flex gap-2">
+                <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="collapse" data-bs-target="#mudarHoras"><i class="bi bi-calendar-range"></i> Mudar horas num período</button>
+                <button type="button" class="btn btn-sm btn-primary" onclick="editarHorario(0)"><i class="bi bi-plus-lg"></i> Novo horário</button>
+            </span>
         }
-        <div class="@(podeEditar ? "col-lg-8" : "col-12")">
-            <div class="table-responsive">
-                <table class="table table-sm align-middle small mb-0">
-                    <thead><tr><th>Data de início</th><th>Data de fim</th><th>Chegada</th><th>Partida</th><th>Origem</th><th>Registado</th><th></th></tr></thead>
-                    <tbody>
-                        @foreach (var h in Model.HorariosTic)
+        else
+        {
+            <a class="btn btn-sm btn-primary" asp-controller="Pedidos" asp-action="Criar" asp-route-circulacaoId="@Model.Id" asp-route-tipo="@TipoPedido.NovoHorario"><i class="bi bi-plus-lg"></i> Pedir novo horário</a>
+        }
+    </div>
+    <div class="table-responsive">
+        <table class="table table-sm align-middle small mb-0">
+            <thead><tr><th>Horário</th><th>Chegada</th><th>Partida</th><th>Vigência</th><th>Dias</th><th>Percurso</th>@if (podeCalendario) {<th>Calendários</th>}<th>trip_id</th><th>Origem</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var h in horarios)
+                {
+                    <tr class="@(h.EmVigor ? "table-primary" : "")">
+                        <td><span class="horario-cor" style="background:@h.Cor"></span> <strong>@h.Codigo</strong> @h.Designacao @if (h.EmVigor) { <span class="badge text-bg-primary ms-1">em vigor</span> }</td>
+                        <td class="@(h.Calculada == "Chegada" ? "text-muted" : "fw-bold")" title="@(h.Calculada == "Chegada" ? "Calculada com o tempo de embarque: a linha inicia no TIC" : null)">@(h.Chegada ?? "–")</td>
+                        <td class="@(h.Calculada == "Partida" ? "text-muted" : "fw-bold")" title="@(h.Calculada == "Partida" ? "Calculada com o tempo de desembarque: a linha termina no TIC" : null)">@(h.Partida ?? "–")</td>
+                        <td class="@(h.VigenciaInicio is null && h.VigenciaFim is null ? "text-muted" : "")">@h.Vigencia</td>
+                        <td>@if (h.Dias > 0) { <text>@h.Dias <span class="text-muted">(@h.Primeiro a @h.Ultimo)</span></text> } else { <span class="text-muted">sem dias</span> }</td>
+                        <td>
+                            @if (h.Percurso.Count == 0) { <span class="text-muted">sem paragens</span> }
+                            else
+                            {
+                                <details>
+                                    <summary>@h.Percurso.Count paragem(ns), até @h.Percurso[^1].Text</summary>
+                                    <ol class="mb-0">@foreach (var p in h.Percurso) { <li class="@(p.Tic ? "fw-semibold" : "")">@p.Text</li> }</ol>
+                                </details>
+                            }
+                        </td>
+                        @if (podeCalendario)
                         {
-                            var vigor = h == emVigor;
-                            <tr class="@(vigor ? "table-primary" : h.DataFim < hoje ? "text-muted" : "")">
-                                <td>@h.DataInicio.ToString("dd/MM/yyyy")</td>
-                                <td>@h.DataFim.ToString("dd/MM/yyyy") @if (vigor) { <span class="badge text-bg-primary ms-1">em vigor</span> }</td>
-                                <td class="fw-bold">@H(h.Chegada)</td>
-                                <td class="fw-bold">@H(h.Partida)</td>
-                                <td><span class="badge @(h.Origem == OrigemHorario.Manual ? "text-bg-warning" : "text-bg-secondary")">@h.Origem.DisplayName()</span></td>
-                                <td>@h.RegistadoEm.ToLocalTime().ToString("dd/MM/yyyy HH:mm")</td>
-                                <td class="text-end">
-                                    @if (podeEditar)
-                                    {
-                                    <form asp-action="RemoverHorarioTic" asp-route-id="@Model.Id" asp-route-periodoId="@h.Id" method="post"
-                                          onsubmit="return confirm('Remover este período do histórico?')">
-                                        <button class="btn btn-sm btn-link text-danger p-0" title="Remover período"><i class="bi bi-trash"></i></button>
+                            <td>
+                                @foreach (var cal in h.Calendarios) { <div><a href="#cartaoCalendario">@cal.Descricao</a> <span class="text-muted">(@cal.Periodo)</span></div> }
+                                <button type="button" class="btn btn-link btn-sm p-0" onclick="novoCalendario(@h.Id)"><i class="bi bi-plus-lg"></i> novo calendário</button>
+                            </td>
+                        }
+                        <td class="font-monospace text-break">@(h.TripId ?? "–")</td>
+                        <td><span class="badge @(h.Origem == "Manual" ? "text-bg-warning" : "text-bg-secondary")">@h.Origem</span></td>
+                        <td class="text-end text-nowrap">
+                            @if (podeEditar)
+                            {
+                                <button type="button" class="btn btn-sm btn-link p-0 me-2" title="Editar horário" aria-label="Editar horário @h.Codigo" onclick="editarHorario(@h.Id)"><i class="bi bi-pencil"></i></button>
+                                @if (horarios.Count > 1 && h.Dias == 0 && h.Calendarios.Count == 0)
+                                {
+                                    <form asp-action="RemoverHorario" asp-route-id="@Model.Id" asp-route-horarioId="@h.Id" method="post" class="d-inline" data-confirmar="Eliminar o horário @h.Codigo?">
+                                        <button class="btn btn-sm btn-link text-danger p-0" title="Eliminar horário" aria-label="Eliminar horário @h.Codigo"><i class="bi bi-trash"></i></button>
                                     </form>
-                                    }
-                                </td>
-                            </tr>
-                        }
-                        @if (Model.HorariosTic.Count == 0)
-                        {
-                            <tr><td colspan="7" class="text-muted">Sem histórico: valem as horas da circulação (@H(Model.Chegada) / @H(Model.Partida)) em todos os dias.</td></tr>
-                        }
-                    </tbody>
-                </table>
+                                }
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    @if (podeEditar)
+    {
+    <div class="collapse border-top" id="mudarHoras">
+        <div class="card-body">
+            <p class="small text-muted mb-2">Os dias deste período passam para um horário com as horas novas e o percurso que tinham. Os outros dias, incluindo os passados, ficam como estão.</p>
+            <div class="row g-2 align-items-end">
+                <div class="col-sm-2"><label class="form-label small mb-0" for="ticInicio">Data de início</label><input type="date" class="form-control form-control-sm" id="ticInicio" value="@novoInicio.ToString("yyyy-MM-dd")" /></div>
+                <div class="col-sm-2"><label class="form-label small mb-0" for="ticFim">Data de fim</label><input type="date" class="form-control form-control-sm" id="ticFim" value="@novoFim.ToString("yyyy-MM-dd")" /></div>
+                <div class="col-sm-2"><label class="form-label small mb-0" for="ticChegada">Chegada</label><input type="time" class="form-control form-control-sm fw-bold" id="ticChegada" value="@Model.Chegada?.ToString("HH:mm")" /></div>
+                <div class="col-sm-2"><label class="form-label small mb-0" for="ticPartida">Partida</label><input type="time" class="form-control form-control-sm fw-bold" id="ticPartida" value="@Model.Partida?.ToString("HH:mm")" /></div>
+                <div class="col-sm-2"><label class="form-label small mb-0" for="ticTripId">trip_id</label><input type="text" class="form-control form-control-sm font-monospace" id="ticTripId" maxlength="100" placeholder="manter o atual" /></div>
+                <div class="col-sm-2"><button type="button" class="btn btn-sm btn-primary" onclick="mudarHoras()"><i class="bi bi-check-lg"></i> Mudar horas</button></div>
+                <div class="col-12 small" id="ticEstado"></div>
             </div>
         </div>
     </div>
+    <div class="border-top d-none" id="editorHorario">
+        <div class="card-body row g-3">
+            <div class="col-lg-5">
+                <h2 class="h6" id="horarioTitulo"></h2>
+                <p class="small text-muted mb-2" id="horarioAviso"></p>
+                <div class="row g-2">
+                    <div class="col-12"><label class="form-label small mb-0" for="horarioDesignacao">Designação (opcional)</label><input class="form-control form-control-sm" id="horarioDesignacao" maxlength="100" placeholder="ex.: Dias úteis" /></div>
+                    <div class="col-6"><label class="form-label small mb-0" for="horarioChegada">Chegada</label><input type="time" class="form-control form-control-sm fw-bold" id="horarioChegada" /></div>
+                    <div class="col-6"><label class="form-label small mb-0" for="horarioPartida">Partida</label><input type="time" class="form-control form-control-sm fw-bold" id="horarioPartida" /></div>
+                    <div class="col-6"><label class="form-label small mb-0" for="horarioVigInicio">Início de vigência</label><input type="date" class="form-control form-control-sm" id="horarioVigInicio" min="2000-01-01" max="2100-12-31" /></div>
+                    <div class="col-6"><label class="form-label small mb-0" for="horarioVigFim">Fim de vigência</label><input type="date" class="form-control form-control-sm" id="horarioVigFim" min="2000-01-01" max="2100-12-31" /></div>
+                    <div class="col-12 small text-muted mt-0">Só contam os dias do calendário dentro da vigência. Vazio = sem limite.</div>
+                    <div class="col-12"><label class="form-label small mb-0" for="horarioTripId">trip_id (opcional)</label><input class="form-control form-control-sm font-monospace" id="horarioTripId" maxlength="100" /></div>
+                    <div class="col-12 d-flex align-items-center gap-2">
+                        <button type="button" class="btn btn-sm btn-primary" id="horarioGuardar" onclick="guardarHorario()"><i class="bi bi-check-lg"></i> Guardar horário</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" onclick="document.getElementById('editorHorario').classList.add('d-none')">Cancelar</button>
+                    </div>
+                    <div class="col-12 small text-danger" id="horarioEstado" role="alert"></div>
+                </div>
+            </div>
+            <div class="col-lg-7">
+                <h2 class="h6"><i class="bi bi-signpost-2"></i> Percurso a partir do TIC</h2>
+                <div class="alert alert-info small py-2 d-none" id="percursoOcultas"></div>
+                @if (paragensTic.Count == 0)
+                {
+                    <div class="alert alert-warning small py-2">Não há nenhuma paragem com o código do TIC deste operador. Crie-a em <a asp-controller="Paragens" asp-action="Create">Paragens</a>.</div>
+                }
+                <div class="d-flex gap-2 mb-2">
+                    <div class="flex-grow-1">
+                        <ejs-dropdownlist id="novaParagem" dataSource="@paragens" placeholder="Adicionar paragem…" allowFiltering="true" filterType="Contains">
+                            <e-dropdownlist-fields text="Text" value="Value"></e-dropdownlist-fields>
+                        </ejs-dropdownlist>
+                    </div>
+                    <button type="button" class="btn btn-outline-primary" onclick="adicionarParagem()" title="Adicionar" aria-label="Adicionar paragem"><i class="bi bi-plus-lg"></i></button>
+                </div>
+                <ol class="list-group percurso-list mb-0" id="percurso"></ol>
+            </div>
+        </div>
+    </div>
+    }
 </div>
 
-<div class="row g-3">
-    <div class="col-xl-8">
-        <div class="card h-100">
+<div class="card" id="cartaoCalendario">
             <div class="card-header d-flex justify-content-between align-items-center">
                 <span><i class="bi bi-calendar-check"></i> Calendário anual
-                    @if (podeEditar) { <span class="text-muted small">(clique num dia para marcar/desmarcar; é pedida confirmação)</span> }</span>
-                <span class="badge text-bg-success" id="totalDias"></span>
+                    @if (podeCalendario) { <span class="text-muted small">(clique num dia para o marcar com o horário escolhido, ou para o desmarcar; é pedida confirmação)</span> }</span>
+                @if (!podeCalendario)
+                {
+                    <a class="btn btn-sm btn-primary ms-auto me-2" asp-controller="Pedidos" asp-action="Criar" asp-route-circulacaoId="@Model.Id" asp-route-tipo="@TipoPedido.AlteracaoDias"><i class="bi bi-calendar-check"></i> Pedir alteração de dias</a>
+                }
+                <span class="badge text-bg-success" id="totalDias">@horarios.Sum(h => h.Dias) dia(s)@(planosServico.Count > 1 ? $" em {Model.PlanoOperacao?.Ano}" : "")</span>
             </div>
             <div class="card-body">
                 <div class="small mb-3">
@@ -171,13 +234,44 @@
                     @foreach (var c in planosServico)
                     {
                         if (c.Id == Model.Id) { <strong class="ms-1">@c.PlanoOperacao!.Codigo</strong> }
-                        else { <a class="ms-1" asp-action="Details" asp-route-id="@c.Id" title="Abrir a circulação no plano de @c.PlanoOperacao!.Ano (horas e percurso desse ano)">@c.PlanoOperacao!.Codigo</a> }
+                        else { <a class="ms-1" asp-action="Details" asp-route-id="@c.Id" title="Abrir a circulação no plano de @c.PlanoOperacao!.Ano (horários desse ano)">@c.PlanoOperacao!.Codigo</a> }
                     }
                     @if (planosServico.Count == 0) { <span>nenhum</span> }
-                    @if (podeEditar) { <div class="text-muted">Ao marcar dias, a circulação fica no plano do ano desses dias; se o plano não existir, é criado.</div> }
+                    @if (podeCalendario) { <div class="text-muted">Ao marcar dias, a circulação fica no plano do ano desses dias; se o plano não existir, é criado.</div> }
                 </div>
-                @if (podeEditar)
+                @if (podeCalendario)
                 {
+                <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                    <h2 class="h6 mb-0 me-auto">Períodos e frequências</h2>
+                    <a class="btn btn-sm btn-outline-secondary" asp-controller="Feriados" asp-action="Index"><i class="bi bi-calendar-heart"></i> Feriados</a>
+                    <button type="button" class="btn btn-sm btn-primary" onclick="novoCalendario(Number(horarioDosDias().value))"><i class="bi bi-plus-lg"></i> Novo calendário</button>
+                </div>
+                @if (calendarios.Count == 0) { <p class="small text-muted">Sem calendários. Um calendário marca os dias pela regra: período, dias da semana, feriados e recorrência.</p> }
+                else
+                {
+                    <div class="table-responsive mb-3">
+                        <table class="table table-sm align-middle small mb-0">
+                            <thead><tr><th>Calendário</th><th>Período</th><th>Dias da semana</th><th>Recorrência</th><th>Feriados</th><th>Horário</th><th></th></tr></thead>
+                            <tbody>
+                                @foreach (var cal in calendarios)
+                                {
+                                    <tr>
+                                        <td class="fw-semibold">@cal.Descricao @if (cal.OutrasCirculacoes > 0) { <span class="badge text-bg-light border">e mais @cal.OutrasCirculacoes circulação(ões)</span> }</td>
+                                        <td class="text-nowrap">@cal.Periodo</td><td>@cal.Dias</td><td>@cal.Recorrencia</td><td>@cal.Feriados</td><td>@cal.Horarios</td>
+                                        <td class="text-end text-nowrap">
+                                                <button type="button" class="btn btn-sm btn-link p-0 me-2" title="Editar calendário" aria-label="Editar calendário @cal.Descricao" onclick="editarCalendario(@cal.Id)"><i class="bi bi-pencil"></i></button>
+                                                <button type="button" class="btn btn-sm btn-link text-danger p-0" title="Eliminar calendário" aria-label="Eliminar calendário @cal.Descricao"
+                                                        data-post-url="@Url.Action("Delete", "Calendario", new { id = cal.Id, circulacaoId = Model.Id })"
+                                                        data-confirm="Eliminar este calendário@(cal.OutrasCirculacoes > 0 ? ", também usado noutras circulações" : "")? Os dias já marcados mantêm-se."><i class="bi bi-trash"></i></button>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+                <div id="editorCalendario"></div>
+                <h2 class="h6">Marcar dias à mão</h2>
                 <div class="row g-2 align-items-end mb-3">
                     <div class="col-sm-3">
                         <label class="form-label small mb-0">De</label>
@@ -193,68 +287,43 @@
                             <ejs-checkbox id="dow@(n)" label="@nome" checked="@(n is >= 1 and <= 5)" cssClass="me-2"></ejs-checkbox>
                         }
                     </div>
-                    <div class="col-12 d-flex gap-2">
+                    <div class="col-12 d-flex flex-wrap align-items-center gap-2">
+                        <label class="small" for="horarioDias">Horário</label>
+                        <select class="form-select form-select-sm w-auto" id="horarioDias">
+                            @foreach (var h in horarios)
+                            {
+                                <option value="@h.Id" selected="@h.EmVigor">@h.Codigo @h.Designacao · @(h.Chegada ?? "–") / @(h.Partida ?? "–")</option>
+                            }
+                        </select>
                         <button type="button" class="btn btn-sm btn-success" onclick="definirDias(true)"><i class="bi bi-check2-all"></i> Marcar dias</button>
                         <button type="button" class="btn btn-sm btn-outline-danger" onclick="definirDias(false)"><i class="bi bi-x-lg"></i> Desmarcar dias</button>
                     </div>
                 </div>
                 }
-                <div id="calendarioCirculacao"></div>
-            </div>
-        </div>
-    </div>
-    <div class="col-xl-4">
-        <div class="card h-100">
-            <div class="card-header"><i class="bi bi-signpost-2"></i> Percurso a partir do TIC</div>
-            <div class="card-body">
-                <p class="small text-muted mb-2">Paragens a partir do Terminal de Campanhã (inclusive). As horas são só as do TIC, definidas acima.</p>
-                @if (podeEditar)
-                {
-                if (ocultas > 0)
-                {
-                    <div class="alert alert-info small py-2">@ocultas paragem(ns) antes do TIC não são mostradas e saem do percurso ao guardar.</div>
-                }
-                if (paragensTic.Count == 0)
-                {
-                    <div class="alert alert-warning small py-2">Não há nenhuma paragem com o código do TIC deste operador. Crie-a em <a asp-controller="Paragens" asp-action="Create">Paragens</a>.</div>
-                }
-                else if (percurso.Count > 0 && !percurso[0].tic)
-                {
-                    <div class="alert alert-warning small py-2">O percurso não inclui a paragem do TIC; tem de começar nela para ser guardado.</div>
-                }
-                if (paragens.Count == 0)
-                {
-                    <div class="alert alert-warning small">Ainda não tem paragens. <a asp-controller="Paragens" asp-action="Create">Crie paragens</a> primeiro.</div>
-                }
-                <div class="d-flex gap-2 mb-2">
-                    <div class="flex-grow-1">
-                        <ejs-dropdownlist id="novaParagem" dataSource="@paragens" placeholder="Adicionar paragem…" allowFiltering="true" filterType="Contains">
-                            <e-dropdownlist-fields text="Text" value="Value"></e-dropdownlist-fields>
-                        </ejs-dropdownlist>
+                <div class="row g-3">
+                    <div class="col-xl-8"><div id="calendarioCirculacao"></div></div>
+                    <div class="col-xl-4">
+                        <h2 class="h6">Dias em que circula <span class="badge text-bg-success" id="totalCircula"></span></h2>
+                        <div class="dias-circula border rounded">
+                            <table class="table table-sm small mb-0">
+                                <thead><tr><th>Data</th><th>Horário</th><th>Feriado</th></tr></thead>
+                                <tbody id="listaCircula"></tbody>
+                            </table>
+                        </div>
                     </div>
-                    <button type="button" class="btn btn-outline-primary" onclick="adicionarParagem()" title="Adicionar"><i class="bi bi-plus-lg"></i></button>
                 </div>
-                }
-                <ol class="list-group percurso-list mb-3" id="percurso"></ol>
-                @if (podeEditar)
-                {
-                    <button type="button" class="btn btn-primary" onclick="guardarPercurso()"><i class="bi bi-check-lg"></i> Guardar percurso</button>
-                    <span class="small ms-2" id="percursoEstado"></span>
-                }
             </div>
-        </div>
-    </div>
 </div>
 
 @section Scripts {
     <script src="~/lib/fullcalendar/index.global.min.js"></script>
     <script src="~/lib/fullcalendar/locales/pt.global.min.js"></script>
+    <script src="~/js/calendario-form.js" asp-append-version="true"></script>
     <script>
         const circulacaoId = @Model.Id;
-        const podeEditar = @Json.Serialize(podeEditar);
-        const planosServico = @Json.Serialize(planosServico.Select(c => c.PlanoOperacaoId).Order());
+        const podeCalendario = @Json.Serialize(podeCalendario);
         let calendar;
-        const diasMarcados = new Set();
+        const diasMarcados = new Map();
 
         document.addEventListener('DOMContentLoaded', function () {
             calendar = new FullCalendar.Calendar(document.getElementById('calendarioCirculacao'), {
@@ -263,23 +332,66 @@
                 initialDate: '@(anoCalendario == hoje.Year ? hoje.ToString("yyyy-MM-dd") : $"{anoCalendario}-01-01")',
                 multiMonthMinWidth: 220,
                 height: 'auto',
-                headerToolbar: { left: 'prev,next today', center: 'title', right: 'multiMonthYear,dayGridMonth' },
+                headerToolbar: { left: 'prev,next today', center: 'title', right: 'multiMonthYear,dayGridMonth,listYear' },
+                buttonText: { listYear: 'Lista' },
+                lazyFetching: false,   // cada vista mostra os seus dias na lista ao lado
                 events: function (info, success, failure) {
                     fetch(`@Url.Action("Dias")/${circulacaoId}?start=${info.startStr.substring(0, 10)}&end=${info.endStr.substring(0, 10)}`)
                         .then(r => r.json())
-                        .then(evs => { evs.forEach(e => diasMarcados.add(e.start)); success(evs); })
+                        .then(evs => {
+                            diasMarcados.clear();
+                            evs.forEach(e => diasMarcados.set(e.start, e.extendedProps.horario));
+                            listarCircula(evs);
+                            // No ano só cabe a cor do dia; no mês e na lista aparece o evento "Circula".
+                            const noAno = calendar.view.type === 'multiMonthYear';
+                            success(evs.map(e => ({ ...e, display: noAno ? 'background' : 'auto' })));
+                        })
                         .catch(failure);
                 },
-                dateClick: async function (info) {
-                    if (!podeEditar) return;
-                    const realiza = !diasMarcados.has(info.dateStr);
-                    const dia = info.date.toLocaleDateString('pt-PT', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
-                    if (!confirm(realiza ? `Marcar ${dia} como dia em que a circulação se realiza?` : `Desmarcar ${dia} (a circulação deixa de se realizar)?`)) return;
-                    await enviarDias(info.dateStr, info.dateStr, [], realiza);
-                }
+                eventContent: info => info.view.type === 'multiMonthYear' ? '' : info.view.type === 'listYear' ? `Circula · ${info.event.extendedProps.horario}` : 'Circula',
+                eventDidMount: info => (info.el.closest('.fc-daygrid-day') ?? info.el).setAttribute('title', `Circula · ${info.event.extendedProps.horario}`),
+                dateClick: info => alternarDia(info.dateStr, info.date),
+                eventClick: info => alternarDia(info.event.startStr, info.event.start)
             });
             calendar.render();
         });
+
+        async function alternarDia(data, date) {
+            if (!podeCalendario) return;
+            const realiza = !diasMarcados.has(data);
+            const dia = date.toLocaleDateString('pt-PT', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
+            if (!await appTic.confirmar(realiza
+                ? { titulo: 'Marcar dia', mensagem: `Marcar ${dia} com o horário ${horarioDosDias().text}?`, botao: 'Marcar' }
+                : { titulo: 'Desmarcar dia', mensagem: `Desmarcar ${dia} (a circulação deixa de se realizar)?`, botao: 'Desmarcar', classe: 'btn-danger' })) return;
+            await enviarDias(data, data, [], realiza);
+        }
+
+        // Lista ao lado do calendário: os dias "Circula" do período à vista.
+        function listarCircula(evs) {
+            document.getElementById('totalCircula').textContent = `${evs.length} dia(s)`;
+            document.getElementById('listaCircula').replaceChildren(...(evs.length ? evs.map(e => {
+                const tr = document.createElement('tr');
+                const data = new Date(e.start + 'T00:00:00').toLocaleDateString('pt-PT', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
+                for (const t of [data, e.extendedProps.horario, e.extendedProps.feriado]) tr.insertCell().textContent = t;
+                const cor = document.createElement('span');
+                cor.className = 'horario-cor me-1';
+                cor.style.background = e.color;
+                tr.cells[1].prepend(cor);
+                return tr;
+            }) : [Object.assign(document.createElement('tr'), { innerHTML: '<td colspan="3" class="text-muted">Não circula neste período.</td>' })]));
+        }
+
+        // ---- Calendários (períodos e frequências) ----
+        function abrirCalendario(parametros) {
+            return appTic.abrirCalendario(document.getElementById('editorCalendario'), `@Url.Action("Editor", "Calendario")?circulacaoId=${circulacaoId}&${parametros}`);
+        }
+        const novoCalendario = horarioId => abrirCalendario(`horarioId=${horarioId}`);
+        const editarCalendario = id => abrirCalendario(`id=${id}`);
+
+        function horarioDosDias() {
+            const s = document.getElementById('horarioDias');
+            return s.options[s.selectedIndex];
+        }
 
         function toIso(d) {
             return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -288,29 +400,76 @@
         async function enviarDias(inicio, fim, diasSemana, realiza) {
             try {
                 const r = await appTic.postJson(`@Url.Action("DefinirDias")/${circulacaoId}`,
-                    { Inicio: inicio, Fim: fim, DiasSemana: diasSemana, Realiza: realiza });
-                document.getElementById('totalDias').textContent = `${r.total} dia(s)`;
-                // Passou a pertencer a outro plano (talvez criado agora): atualiza a página.
-                if (r.planos.join() !== planosServico.join()) { location.reload(); return; }
-                diasMarcados.clear();
-                calendar.refetchEvents();
-            } catch (e) { alert('Erro: ' + e.message); }
+                    { Inicio: inicio, Fim: fim, DiasSemana: diasSemana, Realiza: realiza, HorarioId: Number(horarioDosDias().value) });
+                location.reload();
+            } catch (e) { appTic.avisar(e.message, 'Erro'); }
         }
 
-        function definirDias(realiza) {
+        async function definirDias(realiza) {
             const inicio = document.getElementById('diasInicio').ej2_instances[0].value;
             const fim = document.getElementById('diasFim').ej2_instances[0].value;
-            if (!inicio || !fim) { alert('Indique as datas De e Até.'); return; }
+            if (!inicio || !fim) { appTic.avisar('Indique as datas De e Até.'); return; }
             const dias = [1, 2, 3, 4, 5, 6, 0].filter(n => document.getElementById('dow' + n).ej2_instances[0].checked);
-            if (dias.length === 0) { alert('Escolha pelo menos um dia da semana.'); return; }
-            if (!confirm(`${realiza ? 'Marcar' : 'Desmarcar'} os dias escolhidos entre ${inicio.toLocaleDateString('pt-PT')} e ${fim.toLocaleDateString('pt-PT')}?`)) return;
+            if (dias.length === 0) { appTic.avisar('Escolha pelo menos um dia da semana.'); return; }
+            if (!await appTic.confirmar(`${realiza ? 'Marcar' : 'Desmarcar'} os dias escolhidos${realiza ? ` com o horário ${horarioDosDias().text}` : ''} entre ${inicio.toLocaleDateString('pt-PT')} e ${fim.toLocaleDateString('pt-PT')}?`)) return;
             enviarDias(toIso(inicio), toIso(fim), dias, realiza);
         }
 
-        // ---- Percurso (a partir do TIC) ----
-        let percurso = @Json.Serialize(percurso);
-        const ticIds = new Set(@Json.Serialize(ticIds));
-        const horasTic = '@H(Model.Chegada) / @H(Model.Partida)';
+        // ---- Horários ----
+        const horarios = @Json.Serialize(horarios);
+        const paragensTic = @Json.Serialize(paragensTic.Select(p => new { Id = int.Parse(p.Value), p.Text }));
+        const ticIds = new Set(paragensTic.map(p => p.Id));
+        let horarioId = 0, percurso = [];
+
+        function editarHorario(id) {
+            const $ = x => document.getElementById(x);
+            const h = horarios.find(x => x.Id === id);
+            // Um horário novo parte do que está em vigor.
+            const base = h ?? horarios.find(x => x.EmVigor);
+            horarioId = id;
+            percurso = (base?.Percurso ?? []).map(p => ({ id: p.Id, text: p.Text, tic: p.Tic }));
+            if (percurso.length === 0 && paragensTic.length) percurso.push({ id: paragensTic[0].Id, text: paragensTic[0].Text, tic: true });
+            $('horarioTitulo').textContent = h ? `Editar o horário ${h.Codigo}` : 'Novo horário';
+            $('horarioAviso').textContent = !h ? 'Depois de guardar, marque os dias no calendário abaixo ou ligue-o a um calendário.'
+                : h.Dias ? `A alteração das horas vale para os ${h.Dias} dia(s) deste horário, incluindo os passados. Para mudar só a partir de uma data, use "Mudar horas num período".` : '';
+            $('horarioDesignacao').value = h?.Designacao ?? '';
+            $('horarioChegada').value = base?.Chegada ?? '';
+            $('horarioPartida').value = base?.Partida ?? '';
+            $('horarioTripId').value = h?.TripId ?? '';
+            $('horarioVigInicio').value = h?.VigenciaInicio ?? '';
+            $('horarioVigFim').value = h?.VigenciaFim ?? '';
+            $('horarioEstado').textContent = '';
+            $('percursoOcultas').textContent = `${base?.Ocultas} paragem(ns) antes do TIC não são mostradas e saem do percurso ao guardar.`;
+            $('percursoOcultas').classList.toggle('d-none', !base?.Ocultas);
+            $('editorHorario').classList.remove('d-none');
+            renderPercurso();
+            $('editorHorario').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+
+        async function guardarHorario() {
+            const v = id => document.getElementById(id).value.trim() || null;
+            const hora = id => v(id) ? v(id) + ':00' : null;
+            const estado = document.getElementById('horarioEstado');
+            const botao = document.getElementById('horarioGuardar');
+            estado.textContent = '';
+            if (!v('horarioChegada') && !v('horarioPartida')) { estado.textContent = 'Indique a chegada e/ou a partida.'; return; }
+            const [vigInicio, vigFim] = [v('horarioVigInicio'), v('horarioVigFim')];
+            if (vigInicio && vigFim && vigFim < vigInicio) { estado.textContent = 'O fim da vigência tem de ser igual ou posterior ao início.'; return; }
+            const atual = horarios.find(x => x.Id === horarioId);
+            if (atual?.Dias && ((vigInicio && vigInicio > (atual.VigenciaInicio ?? '')) || (vigFim && vigFim < (atual.VigenciaFim ?? '9999')))
+                && !await appTic.confirmar('Os dias deste horário fora da nova vigência são retirados do calendário. Continuar?')) return;
+            botao.disabled = true;
+            try {
+                await appTic.postJson(`@Url.Action("GuardarHorario")/${circulacaoId}`, {
+                    HorarioId: horarioId, Designacao: v('horarioDesignacao'), Chegada: hora('horarioChegada'), Partida: hora('horarioPartida'),
+                    TripId: v('horarioTripId'), VigenciaInicio: vigInicio, VigenciaFim: vigFim, Percurso: percurso.map(p => p.id)
+                });
+                location.reload();
+            } catch (e) {
+                estado.textContent = 'Erro: ' + e.message;
+                botao.disabled = false;
+            }
+        }
 
         function renderPercurso() {
             const ol = document.getElementById('percurso');
@@ -333,10 +492,8 @@
                 nome.textContent = p.text;
                 if (p.tic) {
                     nome.insertAdjacentHTML('afterbegin', '<span class="badge text-bg-primary me-1">TIC</span>');
-                    if (i === 0) nome.insertAdjacentHTML('beforeend', `<div class="percurso-tic-horas">Cheg. / Part. ${horasTic}</div>`);
                 }
                 const [up, down, del] = li.querySelectorAll('button');
-                if (!podeEditar) { [up, down, del].forEach(b => b.remove()); ol.appendChild(li); return; }
                 up.onclick = () => mover(i, -1);
                 down.onclick = () => mover(i, 1);
                 del.onclick = () => { percurso.splice(i, 1); renderPercurso(); };
@@ -361,39 +518,25 @@
             renderPercurso();
         }
 
-        async function guardarPercurso() {
-            const estado = document.getElementById('percursoEstado');
-            try {
-                const r = await appTic.postJson(`@Url.Action("GuardarPercurso")/${circulacaoId}`, percurso.map(p => p.id));
-                estado.className = 'small ms-2 text-success';
-                estado.textContent = `Guardado (${r.total} paragens).`;
-            } catch (e) {
-                estado.className = 'small ms-2 text-danger';
-                estado.textContent = 'Erro: ' + e.message;
-            }
-        }
-
-        // ---- Horas no TIC ----
-        async function definirHorarioTic() {
+        // ---- Mudar as horas num período ----
+        async function mudarHoras() {
             const v = id => document.getElementById(id).value || null;
             const estado = document.getElementById('ticEstado');
             const [inicio, fim, chegada, partida] = [v('ticInicio'), v('ticFim'), v('ticChegada'), v('ticPartida')];
-            if (!inicio || !fim) { alert('Indique a data de início e a data de fim.'); return; }
-            if (!chegada && !partida) { alert('Indique a chegada e/ou a partida.'); return; }
+            if (!inicio || !fim) { appTic.avisar('Indique a data de início e a data de fim.'); return; }
+            if (!chegada && !partida) { appTic.avisar('Indique a chegada e/ou a partida.'); return; }
             const fmt = d => d.split('-').reverse().join('/');
-            if (!confirm(`Definir chegada ${chegada ?? '–'} / partida ${partida ?? '–'} no TIC de ${fmt(inicio)} a ${fmt(fim)}?`)) return;
+            if (!await appTic.confirmar(`Mudar para chegada ${chegada ?? '–'} / partida ${partida ?? '–'} no TIC de ${fmt(inicio)} a ${fmt(fim)}?`)) return;
             try {
-                await appTic.postJson(`@Url.Action("DefinirHorarioTic")/${circulacaoId}`,
-                    { Inicio: inicio, Fim: fim, Chegada: chegada ? chegada + ':00' : null, Partida: partida ? partida + ':00' : null });
-                estado.className = 'small ms-2 text-success';
-                estado.textContent = 'Guardado.';
-                setTimeout(() => location.reload(), 500);
+                await appTic.postJson(`@Url.Action("MudarHoras")/${circulacaoId}`,
+                    { Inicio: inicio, Fim: fim, Chegada: chegada ? chegada + ':00' : null, Partida: partida ? partida + ':00' : null,
+                        TripId: v('ticTripId') });
+                location.reload();
             } catch (e) {
-                estado.className = 'small ms-2 text-danger';
+                estado.className = 'col-12 small text-danger';
                 estado.textContent = 'Erro: ' + e.message;
             }
         }
 
-        renderPercurso();
     </script>
 }

@@ -38,10 +38,10 @@ public class ImportacoesController(ApplicationDbContext db, ImportacaoService im
 
     public async Task<IActionResult> Excel(int? id)
     {
-        if (id is null) return View(new ExcelUploadViewModel());
+        if (id is null) return View(new ExcelUploadViewModel { Partes = [PartesPlano.Todas] });
         var existente = await db.Importacoes.FirstOrDefaultAsync(i => i.Id == id && i.Origem == ImportacaoOrigem.Excel);
         if (existente is null) return NotFound();
-        return View(new ExcelUploadViewModel { Id = existente.Id, Nome = existente.Nome });
+        return View(new ExcelUploadViewModel { Id = existente.Id, Nome = existente.Nome, Partes = [PartesPlano.Todas] });
     }
 
     [HttpPost, ValidateAntiForgeryToken]
@@ -50,12 +50,14 @@ public class ImportacoesController(ApplicationDbContext db, ImportacaoService im
         var existente = model.Id is null ? null
             : await db.Importacoes.FirstOrDefaultAsync(i => i.Id == model.Id && i.Origem == ImportacaoOrigem.Excel, ct);
         if (model.Id is not null && existente is null) return NotFound();
+        var partes = model.Partes.Juntar();
+        if (partes == PartesPlano.Nenhuma) ModelState.AddModelError(nameof(model.Partes), "Escolha pelo menos uma parte do ficheiro.");
         if (!ModelState.IsValid) return View(model);
         try
         {
             var importacao = await importacoes.GuardarExcelAsync(model.Ficheiro!, model.Nome.Trim(), currentUser.UserId!, existente, ct);
             TempData["Ok"] = $"Ficheiro carregado na importação #{importacao.Id}. Reveja as alterações e a comparação com o GTFS e depois aplique.";
-            return RedirectToAction(nameof(Details), new { id = importacao.Id });
+            return RedirectToAction(nameof(Details), new { id = importacao.Id, escolher = true, partes = (int)partes });
         }
         catch (InvalidDataException ex)
         {
@@ -70,7 +72,8 @@ public class ImportacoesController(ApplicationDbContext db, ImportacaoService im
     /// Detalhe do lote. No Excel mostra o que a aplicação vai fazer e a comparação com o GTFS filtrado TIC de um feed
     /// (<paramref name="feedId"/>; por omissão, o feed mais recente de um operador que conste do ficheiro).
     /// </summary>
-    public async Task<IActionResult> Details(int id, int? feedId, ModoPlano? modo, CancellationToken ct)
+    /// <param name="partes">Partes do ficheiro a importar; só conta com <paramref name="escolher"/> (sem ele, todas).</param>
+    public async Task<IActionResult> Details(int id, int? feedId, ModoPlano? modo, PartesPlano[] partes, bool escolher, CancellationToken ct)
     {
         var importacao = await db.Importacoes.Include(i => i.GtfsFeed).Include(i => i.Owner).Include(i => i.PlanoOperacao)
             .FirstOrDefaultAsync(i => i.Id == id, ct);
@@ -85,15 +88,19 @@ public class ImportacoesController(ApplicationDbContext db, ImportacaoService im
                 .ToListAsync(ct)
         };
         if (importacao.Origem != ImportacaoOrigem.Excel) return View(vm);
+        vm.Partes = escolher ? partes.Juntar() : PartesPlano.Todas;
 
         try
         {
             var dados = await importacoes.LerExcelAsync(importacao, ct);
             // Planos de operação: um por operador/grupo da folha e por ano com dias no calendário da folha.
-            vm.Destino = await planos.EscolhaAsync(modo, null, importacao.AnoPlano is not null, ExcelImportService.Anos(dados),
+            var criar = vm.Partes.HasFlag(PartesPlano.Circulacoes);
+            vm.Destino = await planos.EscolhaAsync(criar ? modo : ModoPlano.ImportarNoSelecionado, null, importacao.AnoPlano is not null, ExcelImportService.Anos(dados),
                 await excel.AlvosAsync(importacao.OwnerId, dados, ct), true, ct);
-            vm.Preview = await excel.PreverAsync(importacao, dados, vm.Destino.Modo, ct);
+            if (!criar) (vm.Destino.SoAtualiza, vm.Destino.CodigosNovos) = (true, []);
+            vm.Preview = await excel.PreverAsync(importacao, dados, vm.Destino.Modo, vm.Partes, ct);
             await CompararAsync(vm, dados, feedId, ct);
+            if (!criar) vm.Duplicadas = [];
         }
         catch (InvalidDataException ex)
         {
@@ -139,18 +146,21 @@ public class ImportacoesController(ApplicationDbContext db, ImportacaoService im
 
     /// <summary>Aplica (ou volta a aplicar) o ficheiro Excel guardado: cria/atualiza operadores, paragens, circulações e calendário.</summary>
     [HttpPost, ValidateAntiForgeryToken]
-    public async Task<IActionResult> Aplicar(int id, bool removerAusentes, ModoPlano modo, CancellationToken ct)
+    public async Task<IActionResult> Aplicar(int id, bool removerAusentes, ModoPlano modo, PartesPlano[] partes, CancellationToken ct)
     {
         var importacao = await db.Importacoes.FirstOrDefaultAsync(i => i.Id == id && i.Origem == ImportacaoOrigem.Excel, ct);
         if (importacao is null) return NotFound();
         try
         {
             var dados = await importacoes.LerExcelAsync(importacao, ct);
-            var r = await excel.AplicarAsync(importacao, dados, removerAusentes, modo, ct);
+            var escolhidas = partes.Juntar();
+            var r = await excel.AplicarAsync(importacao, dados, removerAusentes, modo, escolhidas, ct);
             TempData[r.Ignoradas > 0 ? "Erro" : "Ok"] =
-                $"Importação #{id} aplicada nos planos de operação de {importacao.AnosPlano} (um por operador/grupo): {r.OperadoresNovos} operadores novos; {r.ParagensNovas} paragens novas, {r.ParagensAtualizadas} atualizadas; "
+                $"Importação #{id} aplicada" + (escolhidas == PartesPlano.Todas ? "" : $", só {escolhidas.Descrever()}")
+                + (escolhidas == PartesPlano.Paragens ? ": " : $", nos planos de operação de {importacao.AnosPlano} (um por operador/grupo): ") + $"{r.OperadoresNovos} operadores novos; {r.ParagensNovas} paragens novas, {r.ParagensAtualizadas} atualizadas; "
                 + $"{r.CirculacoesNovas} circulações novas, {r.CirculacoesAtualizadas} atualizadas"
                 + (r.Removidas > 0 ? $", {r.Removidas} removidas" : "") + (r.Ignoradas > 0 ? $", {r.Ignoradas} ignoradas por conflito" : "")
+                + (r.SemCirculacao > 0 ? $", {r.SemCirculacao} da folha sem circulação no plano" : "")
                 + $"; {r.Dias:N0} dias de calendário.";
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or DbUpdateException)

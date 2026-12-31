@@ -15,6 +15,8 @@
         ("Comboio", "Comboios", "bi-train-front", TipoServico.Comboio),
         ("Metro", "Metro", "bi-train-lightrail-front", TipoServico.Metro)
     };
+    // Os utilizadores dos operadores só veem o seu operador: os separadores por tipo de serviço não se aplicam.
+    if (!Model.Todos) tipos = [];
 
     static string IconeTipo(TipoServico t) => t switch
     {
@@ -49,13 +51,18 @@
         _ => "ahoras"
     };
 
-    var operadoresFiltro = new[] { "FlixBus", TempoRealAgregado.OperadorRne, "STCP", "CP", "Metro do Porto" };
+    var operadoresFiltro = Model.Todos
+        ? ["FlixBus", TempoRealAgregado.OperadorRne, "STCP", "CP", "Metro do Porto"]
+        : Model.Linhas.Select(l => l.Operador).Distinct().Order().ToArray();
 }
 <div class="page-header">
     <h1><i class="bi bi-broadcast"></i> Tempo real – Campanhã (TIC)</h1>
     <div class="text-muted small" id="tempo-real-hora">
-        <span>FlixBus @Hora(flix.ObtidoEm)</span> · <span>STCP @Hora(stcp.ObtidoEm)</span> ·
-        <span>CP @Hora(cp.ObtidoEm)</span> · <span>Metro @Hora(metro.ObtidoEm)</span> ·
+        @if (Model.Tem(FontesTempoReal.Flixbus)) { <span>FlixBus @Hora(flix.ObtidoEm) · </span> }
+        @if (Model.Tem(FontesTempoReal.Stcp)) { <span>STCP @Hora(stcp.ObtidoEm) · </span> }
+        @if (Model.Tem(FontesTempoReal.Cp)) { <span>CP @Hora(cp.ObtidoEm) · </span> }
+        @if (Model.Tem(FontesTempoReal.Metro)) { <span>Metro @Hora(metro.ObtidoEm) · </span> }
+        @if (Model.Fontes == FontesTempoReal.Nenhuma) { <span>Horário registado, sem tempo real · </span> }
         <span>atualiza a cada 10 segundos</span>
     </div>
 </div>
@@ -78,16 +85,25 @@
 
 <div class="row g-3">
     @* Mapa: à direita em ecrãs largos (fica visível ao percorrer a tabela), por cima nos restantes. *@
-    <div class="col-xxl-5 order-xxl-2">
+    <div class="col-xxl-5 order-xxl-2 @(Model.TemMapa ? "" : "d-none")">
         <div class="card mapa-fixo">
             <div class="card-header d-flex flex-wrap gap-2 align-items-center small">
                 <span class="fw-semibold"><i class="bi bi-geo-alt"></i> Mapa</span>
+                @if (Model.Tem(FontesTempoReal.Flixbus))
+                {
                 <label class="form-check form-check-inline m-0"><input class="form-check-input" type="checkbox" id="mostrar-flixbus" checked>
                     <span class="legenda-forma redonda"></span> FlixBus <span id="n-FlixBus" class="text-muted"></span></label>
+                }
+                @if (Model.Tem(FontesTempoReal.Stcp))
+                {
                 <label class="form-check form-check-inline m-0"><input class="form-check-input" type="checkbox" id="mostrar-stcp" checked>
                     <span class="legenda-forma"></span> STCP <span id="n-Stcp" class="text-muted"></span></label>
+                }
+                @if (Model.Tem(FontesTempoReal.Cp))
+                {
                 <label class="form-check form-check-inline m-0"><input class="form-check-input" type="checkbox" id="mostrar-cp" checked>
                     <span class="legenda-forma hexagono"></span> CP <span id="n-Cp" class="text-muted"></span></label>
+                }
                 <label class="form-check form-check-inline m-0"><input class="form-check-input" type="checkbox" id="mostrar-rastos" checked>
                     <span class="legenda-rasto"></span> Rasto 10 min</label>
             </div>
@@ -108,7 +124,7 @@
         </div>
     </div>
 
-    <div class="col-xxl-7 order-xxl-1">
+    <div class="@(Model.TemMapa ? "col-xxl-7 order-xxl-1" : "col-12")">
         <div class="card">
             <div class="card-header d-flex flex-wrap gap-2 align-items-center">
                 <span class="fw-semibold me-2"><i class="bi bi-list-ol"></i> Passagens por Campanhã</span>
@@ -134,7 +150,7 @@
                     <span class="input-group-text"><i class="bi bi-search"></i></span>
                     <input type="search" class="form-control" id="filtro-texto" placeholder="Linha, origem, destino, paragem…" aria-label="Pesquisar" />
                 </div>
-                <select class="form-select form-select-sm w-auto" id="filtro-operador" aria-label="Operador">
+                <select class="form-select form-select-sm w-auto @(operadoresFiltro.Length > 1 ? "" : "d-none")" id="filtro-operador" aria-label="Operador">
                     <option value="">Todos os operadores</option>
                     @foreach (var o in operadoresFiltro)
                     {
@@ -179,7 +195,7 @@
                     <tbody id="tempo-real-tabelas">
                         @if (Model.Linhas.Count == 0)
                         {
-                            <tr><td colspan="9" class="text-muted text-center py-3">A aguardar dados…</td></tr>
+                            <tr><td colspan="9" class="text-muted text-center py-3">@(Model.Todos ? "A aguardar dados…" : "Sem passagens do seu operador neste período.")</td></tr>
                         }
                         @foreach (var l in Model.Linhas)
                         {
@@ -226,10 +242,22 @@
             </div>
         </div>
         <p class="text-muted small mt-2">
-            Ordenado pela hora estimada em Campanhã (inclui os últimos 15 min). Fontes: API pública da FlixBus; STCP: Urban Platform
+            Ordenado pela hora estimada em Campanhã (inclui os últimos 15 min).
+            @if (Model.Todos)
+            {
+            <text>Fontes: API pública da FlixBus; STCP: Urban Platform
             (FIWARE) da Porto Digital e GTFS dos dados abertos da Câmara do Porto (atraso estimado pela posição); CP: comboios.live;
             Metro do Porto: GTFS oficial (sem tempo real) e estado das linhas do site da Metro; RNE: horário registado nas circulações
-            (sem tempo real). "Autocarros TIC" mostra só quem para no terminal: FlixBus, RNE e STCP na paragem TIC3.
+            (sem tempo real). "Autocarros TIC" mostra só quem para no terminal: FlixBus, RNE e STCP na paragem TIC3.</text>
+            }
+            else if (Model.Fontes == FontesTempoReal.Nenhuma)
+            {
+            <text>Mostra só as circulações do seu operador, pelo horário registado na aplicação (não há tempo real).</text>
+            }
+            else
+            {
+            <text>Mostra só as passagens do seu operador.</text>
+            }
         </p>
     </div>
 </div>

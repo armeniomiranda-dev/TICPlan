@@ -1,0 +1,150 @@
+@model Calendario
+@{
+    var tipos = (List<FeriadoTipo>)ViewBag.FeriadoTipos;
+    var horarios = (List<CalendarioHorarioItem>)ViewBag.Horarios;
+    var escolhas = Model.Feriados.ToDictionary(f => f.FeriadoTipoId, f => f.Circula);
+    var diasSemana = new[] { (1, "Seg"), (2, "Ter"), (3, "Qua"), (4, "Qui"), (5, "Sex"), (6, "Sáb"), (0, "Dom") };
+    var ocorrencias = new[] { (1, "1.ª"), (2, "2.ª"), (3, "3.ª"), (4, "4.ª"), (5, "5.ª"), (-1, "última") };
+    string D(DateOnly? d) => d?.ToString("yyyy-MM-dd") ?? "";
+}
+<div class="border rounded p-3 mb-3 bg-body-tertiary" id="cal_editor">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+    <h2 class="h5 mb-0 me-auto">@(Model.Id == 0 ? "Novo calendário" : "Editar calendário")</h2>
+    <button type="button" class="btn btn-sm btn-primary" id="cal_guardar"><i class="bi bi-check-lg"></i> Guardar calendário</button>
+    <button type="button" class="btn btn-sm btn-outline-secondary" id="cal_cancelar">Cancelar</button>
+</div>
+<div class="alert alert-danger d-none" id="cal_erro" role="alert"></div>
+
+<div class="row g-3 mb-3" id="cal_regra">
+    <div class="col-lg-6">
+        <div class="card h-100">
+            <div class="card-header">Quando se realiza</div>
+            <div class="card-body row g-3">
+                <div class="col-12">
+                    <label class="form-label" for="cal_descricao">Descrição</label>
+                    <input class="form-control" id="cal_descricao" maxlength="200" value="@Model.Descricao" placeholder="ex.: Dias úteis – inverno" />
+                </div>
+                <div class="col-sm-6">
+                    <label class="form-label" for="cal_inicio">De</label>
+                    <input type="date" class="form-control" id="cal_inicio" value="@D(Model.DataInicio)" />
+                </div>
+                <div class="col-sm-6">
+                    <label class="form-label" for="cal_fim">Até</label>
+                    <input type="date" class="form-control" id="cal_fim" value="@D(Model.DataFim)" />
+                </div>
+                <div class="col-12">
+                    <span class="form-label d-block">Dias da semana</span>
+                    @foreach (var (n, nome) in diasSemana)
+                    {
+                        <div class="form-check form-check-inline">
+                            <input class="form-check-input dia-semana" type="checkbox" id="cal_dow@(n)" value="@n" checked="@Model.DiasSemana.Contains(n)" />
+                            <label class="form-check-label" for="cal_dow@(n)">@nome</label>
+                        </div>
+                    }
+                </div>
+                <div class="col-12">
+                    <label class="form-label" for="cal_recorrencia">Recorrência</label>
+                    <select class="form-select" id="cal_recorrencia">
+                        @foreach (var r in Enum.GetValues<Recorrencia>())
+                        {
+                            <option value="@((int)r)" selected="@(Model.Recorrencia == r)">@r.DisplayName()</option>
+                        }
+                    </select>
+                    <div class="d-flex flex-wrap align-items-center gap-2 mt-2" data-recorrencia="1">
+                        <label for="cal_intervalo">A cada</label>
+                        <input type="number" class="form-control form-control-sm" style="width: 75px" id="cal_intervalo" min="2" max="52" value="@(Model.Intervalo ?? 2)" />
+                        <label for="cal_referencia">semanas, a contar da semana de</label>
+                        <input type="date" class="form-control form-control-sm w-auto" id="cal_referencia" value="@D(Model.DataReferencia)" />
+                    </div>
+                    <div class="mt-2" data-recorrencia="2">
+                        @foreach (var (n, nome) in ocorrencias)
+                        {
+                            <div class="form-check form-check-inline">
+                                <input class="form-check-input ocorrencia" type="checkbox" id="cal_oc@(n)" value="@n" checked="@Model.Ocorrencias.Contains(n)" />
+                                <label class="form-check-label" for="cal_oc@(n)">@nome</label>
+                            </div>
+                        }
+                        <div class="form-text">Com Seg e 1.ª, realiza-se na primeira segunda-feira de cada mês.</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-6">
+        <div class="card h-100">
+            <div class="card-header d-flex justify-content-between"><span>Feriados</span><a asp-controller="Feriados" asp-action="Index" class="small" target="_blank">ver feriados</a></div>
+            <div class="card-body">
+                <div class="alert alert-warning py-2 small d-none" id="cal_semFeriados"></div>
+                <p class="small text-muted mb-2">"Dia normal" segue os dias da semana. Se dois feriados calharem no mesmo dia, "não circula" prevalece.</p>
+                <div class="row g-3">
+                    @foreach (var (titulo, municipal) in new[] { ("Nacionais", false), ("Municipais (AMP)", true) })
+                    {
+                        <div class="col-md-6">
+                            <div class="d-flex align-items-center gap-2 mb-1">
+                                <strong class="small flex-grow-1">@titulo</strong>
+                                <select class="form-select form-select-sm w-auto todos-feriados" data-grupo="@municipal" aria-label="Todos os feriados: @titulo">
+                                    <option value="">Todos…</option><option value="normal">Dia normal</option><option value="nao">Não circula</option><option value="sim">Circula</option>
+                                </select>
+                            </div>
+                            <div class="cal-feriados">
+                                @foreach (var t in tipos.Where(t => (t.Tipo == TipoFeriado.Municipal) == municipal))
+                                {
+                                    var e = escolhas.TryGetValue(t.Id, out var circula) ? (circula ? "sim" : "nao") : "normal";
+                                    <div class="d-flex align-items-center gap-2 mb-1 small">
+                                        <label class="flex-grow-1" for="cal_fer@(t.Id)">@t.Nome</label>
+                                        <select class="form-select form-select-sm w-auto feriado" id="cal_fer@(t.Id)" data-tipo="@t.Id" data-grupo="@municipal">
+                                            <option value="normal" selected="@(e == "normal")">Dia normal</option>
+                                            <option value="nao" selected="@(e == "nao")">Não circula</option>
+                                            <option value="sim" selected="@(e == "sim")">Circula</option>
+                                        </select>
+                                    </div>
+                                }
+                            </div>
+                        </div>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card mb-3">
+    <div class="card-header d-flex flex-wrap align-items-center gap-2">
+        <span class="flex-grow-1">Dias <span class="text-muted small">(clique num dia para criar ou retirar uma exceção)</span></span>
+        <span class="small"><span class="cal-dia marcado px-2">1</span> circula</span>
+        <span class="small"><span class="cal-dia feriado px-2">1</span> feriado</span>
+        <span class="small"><span class="cal-dia excecao px-2">1</span> exceção</span>
+        <span class="badge text-bg-success" id="cal_totalDias"></span>
+        <button type="button" class="btn btn-sm btn-outline-secondary" id="cal_limparExcecoes">Retirar exceções</button>
+    </div>
+    <div class="card-body"><div id="cal_dias"></div></div>
+</div>
+
+<div class="card">
+    <div class="card-header d-flex flex-wrap align-items-center gap-2">
+        <span class="flex-grow-1">Horários <span class="badge text-bg-secondary" id="cal_totalHorarios"></span></span>
+        <div class="form-check m-0"><input class="form-check-input" type="checkbox" id="cal_outras" /><label class="form-check-label small" for="cal_outras">Aplicar também a outras circulações</label></div>
+        <input type="search" class="form-control form-control-sm" style="max-width: 280px" id="cal_pesquisa" placeholder="Pesquisar viagem, operador, linha, horas…" aria-label="Pesquisar horários" />
+    </div>
+    <div class="table-responsive" style="max-height: 380px">
+        <table class="table table-sm table-hover align-middle small mb-0">
+            <thead class="sticky-top"><tr><th style="width: 34px"><input type="checkbox" class="form-check-input" id="cal_todosHorarios" title="Escolher todos os que correspondem à pesquisa" /></th>
+                <th>ID viagem</th><th>Operador</th><th>Linha</th><th>Horário</th><th>Chegada / partida</th><th>Plano</th></tr></thead>
+            <tbody id="cal_horarios"></tbody>
+        </table>
+    </div>
+    <div class="card-footer small text-muted">Ao guardar, os dias destes horários neste período são substituídos pelos calculados. Uma circulação pode ter horários diferentes em calendários diferentes (ex.: dias úteis e sábados), desde que não calhem no mesmo dia. Os que retirar mantêm os dias que têm.</div>
+</div>
+
+@* Lido por calendario-form.js, que abre este editor no detalhe da circulação. *@
+<script type="application/json" id="cal_opcoes">@Json.Serialize(new
+{
+    id = Model.Id,
+    urlPrever = Url.Action("Prever"),
+    urlGuardar = Url.Action("Guardar"),
+    horarios,
+    escolhidos = Model.Horarios.Select(h => h.HorarioId).Distinct(),
+    partes = Model.Horarios.Where(h => h.De != null || h.Ate != null).Select(h => new { h.HorarioId, De = D(h.De ?? Model.DataInicio), Ate = D(h.Ate ?? Model.DataFim) }),
+    excecoes = Model.Excecoes.Select(e => new { Data = D(e.Data), e.Circula })
+})</script>
+</div>

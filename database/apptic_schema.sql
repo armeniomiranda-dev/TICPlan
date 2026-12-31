@@ -403,7 +403,7 @@ DO $EF$
 BEGIN
     IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261026083651_InicialAppTic') THEN
     INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
-    VALUES ('20261026083651_InicialAppTic', '10.0.11');
+    VALUES ('20261026083651_InicialAppTic', '10.0.16');
     END IF;
 END $EF$;
 COMMIT;
@@ -491,7 +491,7 @@ DO $EF$
 BEGIN
     IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261028094740_GtfsOperadorTic') THEN
     INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
-    VALUES ('20261028094740_GtfsOperadorTic', '10.0.11');
+    VALUES ('20261028094740_GtfsOperadorTic', '10.0.16');
     END IF;
 END $EF$;
 COMMIT;
@@ -1002,7 +1002,7 @@ DO $EF$
 BEGIN
     IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261028121905_GtfsSchema') THEN
     INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
-    VALUES ('20261028121905_GtfsSchema', '10.0.11');
+    VALUES ('20261028121905_GtfsSchema', '10.0.16');
     END IF;
 END $EF$;
 COMMIT;
@@ -1027,7 +1027,7 @@ DO $EF$
 BEGIN
     IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261028122237_PercursoHoras') THEN
     INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
-    VALUES ('20261028122237_PercursoHoras', '10.0.11');
+    VALUES ('20261028122237_PercursoHoras', '10.0.16');
     END IF;
 END $EF$;
 COMMIT;
@@ -1087,7 +1087,7 @@ DO $EF$
 BEGIN
     IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261028131511_CirculacaoHorarios') THEN
     INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
-    VALUES ('20261028131511_CirculacaoHorarios', '10.0.11');
+    VALUES ('20261028131511_CirculacaoHorarios', '10.0.16');
     END IF;
 END $EF$;
 COMMIT;
@@ -1143,7 +1143,7 @@ DO $EF$
 BEGIN
     IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261028222801_HorariosTic') THEN
     INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
-    VALUES ('20261028222801_HorariosTic', '10.0.11');
+    VALUES ('20261028222801_HorariosTic', '10.0.16');
     END IF;
 END $EF$;
 COMMIT;
@@ -1234,7 +1234,7 @@ DO $EF$
 BEGIN
     IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261028231047_UtilizadorOperadorPedidos') THEN
     INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
-    VALUES ('20261028231047_UtilizadorOperadorPedidos', '10.0.11');
+    VALUES ('20261028231047_UtilizadorOperadorPedidos', '10.0.16');
     END IF;
 END $EF$;
 COMMIT;
@@ -1252,7 +1252,7 @@ DO $EF$
 BEGIN
     IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261030143954_CirculacaoCategoria') THEN
     INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
-    VALUES ('20261030143954_CirculacaoCategoria', '10.0.11');
+    VALUES ('20261030143954_CirculacaoCategoria', '10.0.16');
     END IF;
 END $EF$;
 COMMIT;
@@ -1277,7 +1277,7 @@ DO $EF$
 BEGIN
     IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261030152957_CategoriaInternacional') THEN
     INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
-    VALUES ('20261030152957_CategoriaInternacional', '10.0.11');
+    VALUES ('20261030152957_CategoriaInternacional', '10.0.16');
     END IF;
 END $EF$;
 COMMIT;
@@ -1355,7 +1355,7 @@ DO $EF$
 BEGIN
     IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261116175345_ImportacoesLote') THEN
     INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
-    VALUES ('20261116175345_ImportacoesLote', '10.0.11');
+    VALUES ('20261116175345_ImportacoesLote', '10.0.16');
     END IF;
 END $EF$;
 COMMIT;
@@ -1642,7 +1642,7 @@ DO $EF$
 BEGIN
     IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119095800_DeclaracoesIdTicGrupos') THEN
     INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
-    VALUES ('20261119095800_DeclaracoesIdTicGrupos', '10.0.11');
+    VALUES ('20261119095800_DeclaracoesIdTicGrupos', '10.0.16');
     END IF;
 END $EF$;
 COMMIT;
@@ -1694,7 +1694,7 @@ DO $EF$
 BEGIN
     IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119103148_DeclaracoesRenovacao') THEN
     INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
-    VALUES ('20261119103148_DeclaracoesRenovacao', '10.0.11');
+    VALUES ('20261119103148_DeclaracoesRenovacao', '10.0.16');
     END IF;
 END $EF$;
 COMMIT;
@@ -1717,7 +1717,7 @@ DO $EF$
 BEGIN
     IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119104839_PedidoCalendario') THEN
     INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
-    VALUES ('20261119104839_PedidoCalendario', '10.0.11');
+    VALUES ('20261119104839_PedidoCalendario', '10.0.16');
     END IF;
 END $EF$;
 COMMIT;
@@ -1735,7 +1735,7 @@ DO $EF$
 BEGIN
     IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119105602_OperadorCor') THEN
     INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
-    VALUES ('20261119105602_OperadorCor', '10.0.11');
+    VALUES ('20261119105602_OperadorCor', '10.0.16');
     END IF;
 END $EF$;
 COMMIT;
@@ -1845,7 +1845,7 @@ DO $EF$
 BEGIN
     IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261124201513_PlanosOperacao') THEN
     INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
-    VALUES ('20261124201513_PlanosOperacao', '10.0.11');
+    VALUES ('20261124201513_PlanosOperacao', '10.0.16');
     END IF;
 END $EF$;
 COMMIT;
@@ -1934,7 +1934,7 @@ DO $EF$
 BEGIN
     IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261124203544_PlanosPorOperador') THEN
     INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
-    VALUES ('20261124203544_PlanosPorOperador', '10.0.11');
+    VALUES ('20261124203544_PlanosPorOperador', '10.0.16');
     END IF;
 END $EF$;
 COMMIT;
@@ -1963,7 +1963,7 @@ DO $EF$
 BEGIN
     IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261124205715_ConfiguracaoTerminal') THEN
     INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
-    VALUES ('20261124205715_ConfiguracaoTerminal', '10.0.11');
+    VALUES ('20261124205715_ConfiguracaoTerminal', '10.0.16');
     END IF;
 END $EF$;
 COMMIT;
@@ -1981,7 +1981,7 @@ DO $EF$
 BEGIN
     IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261124212754_AliasCaisTerminal') THEN
     INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
-    VALUES ('20261124212754_AliasCaisTerminal', '10.0.11');
+    VALUES ('20261124212754_AliasCaisTerminal', '10.0.16');
     END IF;
 END $EF$;
 COMMIT;
@@ -2125,7 +2125,692 @@ DO $EF$
 BEGIN
     IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261201103922_OperacaoViaturas') THEN
     INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
-    VALUES ('20261201103922_OperacaoViaturas', '10.0.11');
+    VALUES ('20261201103922_OperacaoViaturas', '10.0.16');
+    END IF;
+END $EF$;
+COMMIT;
+
+START TRANSACTION;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231140316_TripIdFeriadosCalendarios') THEN
+    ALTER TABLE circulacoes ADD trip_ids text[] NOT NULL DEFAULT ('{}');
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231140316_TripIdFeriadosCalendarios') THEN
+    ALTER TABLE circulacao_horarios_tic ADD trip_id character varying(100);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231140316_TripIdFeriadosCalendarios') THEN
+    UPDATE circulacoes SET trip_ids = ARRAY[viagem_id]::text[] WHERE gtfs_feed_id IS NOT NULL;
+    UPDATE circulacao_horarios_tic h SET trip_id = c.viagem_id
+      FROM circulacoes c WHERE c.id = h.circulacao_id AND c.gtfs_feed_id IS NOT NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231140316_TripIdFeriadosCalendarios') THEN
+    CREATE TABLE calendarios (
+        id integer GENERATED BY DEFAULT AS IDENTITY,
+        descricao character varying(200) NOT NULL,
+        data_inicio date NOT NULL,
+        data_fim date NOT NULL,
+        dias_semana integer[] NOT NULL,
+        recorrencia character varying(20) NOT NULL,
+        intervalo integer,
+        data_referencia date,
+        ocorrencias integer[] NOT NULL,
+        owner_id text NOT NULL,
+        criado_em timestamp with time zone NOT NULL,
+        atualizado_em timestamp with time zone NOT NULL,
+        CONSTRAINT pk_calendarios PRIMARY KEY (id),
+        CONSTRAINT ck_calendarios_periodo CHECK (data_fim >= data_inicio),
+        CONSTRAINT fk_calendarios_users_owner_id FOREIGN KEY (owner_id) REFERENCES asp_net_users (id) ON DELETE RESTRICT
+    );
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231140316_TripIdFeriadosCalendarios') THEN
+    CREATE TABLE feriado_tipos (
+        id integer GENERATED BY DEFAULT AS IDENTITY,
+        descricao character varying(150) NOT NULL,
+        tipo character varying(20) NOT NULL,
+        municipio character varying(100),
+        dico character varying(4),
+        CONSTRAINT pk_feriado_tipos PRIMARY KEY (id)
+    );
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231140316_TripIdFeriadosCalendarios') THEN
+    CREATE TABLE calendario_circulacoes (
+        calendario_id integer NOT NULL,
+        circulacao_id integer NOT NULL,
+        CONSTRAINT pk_calendario_circulacoes PRIMARY KEY (calendario_id, circulacao_id),
+        CONSTRAINT fk_calendario_circulacoes_calendarios_calendario_id FOREIGN KEY (calendario_id) REFERENCES calendarios (id) ON DELETE CASCADE,
+        CONSTRAINT fk_calendario_circulacoes_circulacoes_circulacao_id FOREIGN KEY (circulacao_id) REFERENCES circulacoes (id) ON DELETE CASCADE
+    );
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231140316_TripIdFeriadosCalendarios') THEN
+    CREATE TABLE calendario_excecoes (
+        calendario_id integer NOT NULL,
+        data date NOT NULL,
+        circula boolean NOT NULL,
+        CONSTRAINT pk_calendario_excecoes PRIMARY KEY (calendario_id, data),
+        CONSTRAINT fk_calendario_excecoes_calendarios_calendario_id FOREIGN KEY (calendario_id) REFERENCES calendarios (id) ON DELETE CASCADE
+    );
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231140316_TripIdFeriadosCalendarios') THEN
+    CREATE TABLE calendario_feriados (
+        calendario_id integer NOT NULL,
+        feriado_tipo_id integer NOT NULL,
+        circula boolean NOT NULL,
+        CONSTRAINT pk_calendario_feriados PRIMARY KEY (calendario_id, feriado_tipo_id),
+        CONSTRAINT fk_calendario_feriados_calendarios_calendario_id FOREIGN KEY (calendario_id) REFERENCES calendarios (id) ON DELETE CASCADE,
+        CONSTRAINT fk_calendario_feriados_feriado_tipos_feriado_tipo_id FOREIGN KEY (feriado_tipo_id) REFERENCES feriado_tipos (id) ON DELETE RESTRICT
+    );
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231140316_TripIdFeriadosCalendarios') THEN
+    CREATE TABLE feriados (
+        id integer GENERATED BY DEFAULT AS IDENTITY,
+        data date NOT NULL,
+        descricao character varying(150) NOT NULL,
+        feriado_tipo_id integer NOT NULL,
+        CONSTRAINT pk_feriados PRIMARY KEY (id),
+        CONSTRAINT fk_feriados_feriado_tipos_feriado_tipo_id FOREIGN KEY (feriado_tipo_id) REFERENCES feriado_tipos (id) ON DELETE RESTRICT
+    );
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231140316_TripIdFeriadosCalendarios') THEN
+    INSERT INTO feriado_tipos (id, descricao, dico, municipio, tipo)
+    VALUES (1, 'Ano Novo', NULL, NULL, 'Nacional');
+    INSERT INTO feriado_tipos (id, descricao, dico, municipio, tipo)
+    VALUES (2, 'Carnaval', NULL, NULL, 'Opcional');
+    INSERT INTO feriado_tipos (id, descricao, dico, municipio, tipo)
+    VALUES (3, 'Sexta-Feira Santa', NULL, NULL, 'Nacional');
+    INSERT INTO feriado_tipos (id, descricao, dico, municipio, tipo)
+    VALUES (4, 'Páscoa', NULL, NULL, 'Religioso');
+    INSERT INTO feriado_tipos (id, descricao, dico, municipio, tipo)
+    VALUES (5, 'Dia da Liberdade', NULL, NULL, 'Nacional');
+    INSERT INTO feriado_tipos (id, descricao, dico, municipio, tipo)
+    VALUES (6, 'Dia do Trabalhador', NULL, NULL, 'Nacional');
+    INSERT INTO feriado_tipos (id, descricao, dico, municipio, tipo)
+    VALUES (7, 'Corpo de Deus', NULL, NULL, 'Nacional');
+    INSERT INTO feriado_tipos (id, descricao, dico, municipio, tipo)
+    VALUES (8, 'Dia de Portugal, de Camões e das Comunidades Portuguesas', NULL, NULL, 'Nacional');
+    INSERT INTO feriado_tipos (id, descricao, dico, municipio, tipo)
+    VALUES (9, 'Assunção de Nossa Senhora', NULL, NULL, 'Nacional');
+    INSERT INTO feriado_tipos (id, descricao, dico, municipio, tipo)
+    VALUES (10, 'Implantação da República', NULL, NULL, 'Nacional');
+    INSERT INTO feriado_tipos (id, descricao, dico, municipio, tipo)
+    VALUES (11, 'Dia de Todos os Santos', NULL, NULL, 'Nacional');
+    INSERT INTO feriado_tipos (id, descricao, dico, municipio, tipo)
+    VALUES (12, 'Restauração da Independência', NULL, NULL, 'Nacional');
+    INSERT INTO feriado_tipos (id, descricao, dico, municipio, tipo)
+    VALUES (13, 'Imaculada Conceição', NULL, NULL, 'Nacional');
+    INSERT INTO feriado_tipos (id, descricao, dico, municipio, tipo)
+    VALUES (14, 'Natal', NULL, NULL, 'Nacional');
+    INSERT INTO feriado_tipos (id, descricao, dico, municipio, tipo)
+    VALUES (101, 'Feriado Municipal', '0104', 'Arouca', 'Municipal');
+    INSERT INTO feriado_tipos (id, descricao, dico, municipio, tipo)
+    VALUES (102, 'Feriado Municipal', '0107', 'Espinho', 'Municipal');
+    INSERT INTO feriado_tipos (id, descricao, dico, municipio, tipo)
+    VALUES (103, 'Feriado Municipal', '1304', 'Gondomar', 'Municipal');
+    INSERT INTO feriado_tipos (id, descricao, dico, municipio, tipo)
+    VALUES (104, 'Feriado Municipal', '1306', 'Maia', 'Municipal');
+    INSERT INTO feriado_tipos (id, descricao, dico, municipio, tipo)
+    VALUES (105, 'Feriado Municipal', '1308', 'Matosinhos', 'Municipal');
+    INSERT INTO feriado_tipos (id, descricao, dico, municipio, tipo)
+    VALUES (106, 'Feriado Municipal', '0113', 'Oliveira de Azeméis', 'Municipal');
+    INSERT INTO feriado_tipos (id, descricao, dico, municipio, tipo)
+    VALUES (107, 'Feriado Municipal', '1310', 'Paredes', 'Municipal');
+    INSERT INTO feriado_tipos (id, descricao, dico, municipio, tipo)
+    VALUES (108, 'Feriado Municipal', '1312', 'Porto', 'Municipal');
+    INSERT INTO feriado_tipos (id, descricao, dico, municipio, tipo)
+    VALUES (109, 'Feriado Municipal', '1313', 'Póvoa de Varzim', 'Municipal');
+    INSERT INTO feriado_tipos (id, descricao, dico, municipio, tipo)
+    VALUES (110, 'Feriado Municipal', '0109', 'Santa Maria da Feira', 'Municipal');
+    INSERT INTO feriado_tipos (id, descricao, dico, municipio, tipo)
+    VALUES (111, 'Feriado Municipal', '1314', 'Santo Tirso', 'Municipal');
+    INSERT INTO feriado_tipos (id, descricao, dico, municipio, tipo)
+    VALUES (112, 'Feriado Municipal', '0116', 'São João da Madeira', 'Municipal');
+    INSERT INTO feriado_tipos (id, descricao, dico, municipio, tipo)
+    VALUES (113, 'Feriado Municipal', '1318', 'Trofa', 'Municipal');
+    INSERT INTO feriado_tipos (id, descricao, dico, municipio, tipo)
+    VALUES (114, 'Feriado Municipal', '0119', 'Vale de Cambra', 'Municipal');
+    INSERT INTO feriado_tipos (id, descricao, dico, municipio, tipo)
+    VALUES (115, 'Feriado Municipal', '1315', 'Valongo', 'Municipal');
+    INSERT INTO feriado_tipos (id, descricao, dico, municipio, tipo)
+    VALUES (116, 'Feriado Municipal', '1316', 'Vila do Conde', 'Municipal');
+    INSERT INTO feriado_tipos (id, descricao, dico, municipio, tipo)
+    VALUES (117, 'Feriado Municipal', '1317', 'Vila Nova de Gaia', 'Municipal');
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231140316_TripIdFeriadosCalendarios') THEN
+    CREATE INDEX ix_circulacoes_trip_ids ON circulacoes USING gin (trip_ids);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231140316_TripIdFeriadosCalendarios') THEN
+    CREATE INDEX ix_circulacao_horarios_tic_trip_id ON circulacao_horarios_tic (trip_id);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231140316_TripIdFeriadosCalendarios') THEN
+    CREATE INDEX ix_calendario_circulacoes_circulacao_id ON calendario_circulacoes (circulacao_id);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231140316_TripIdFeriadosCalendarios') THEN
+    CREATE INDEX ix_calendario_feriados_feriado_tipo_id ON calendario_feriados (feriado_tipo_id);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231140316_TripIdFeriadosCalendarios') THEN
+    CREATE INDEX ix_calendarios_owner_id ON calendarios (owner_id);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231140316_TripIdFeriadosCalendarios') THEN
+    CREATE UNIQUE INDEX ix_feriados_data_feriado_tipo_id ON feriados (data, feriado_tipo_id);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231140316_TripIdFeriadosCalendarios') THEN
+    CREATE INDEX ix_feriados_feriado_tipo_id ON feriados (feriado_tipo_id);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231140316_TripIdFeriadosCalendarios') THEN
+    PERFORM setval(
+        pg_get_serial_sequence('feriado_tipos', 'id'),
+        GREATEST(
+            (SELECT MAX(id) FROM feriado_tipos) + 1,
+            nextval(pg_get_serial_sequence('feriado_tipos', 'id'))),
+        false);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231140316_TripIdFeriadosCalendarios') THEN
+    INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
+    VALUES ('20261231140316_TripIdFeriadosCalendarios', '10.0.16');
+    END IF;
+END $EF$;
+COMMIT;
+
+START TRANSACTION;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231142643_HorariosDaCirculacao') THEN
+    ALTER TABLE percursos DROP CONSTRAINT fk_percursos_circulacoes_circulacao_id;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231142643_HorariosDaCirculacao') THEN
+    CREATE TEMP TABLE _dias ON COMMIT DROP AS
+    SELECT d.circulacao_id, d.data, p.id IS NOT NULL AS com_periodo,
+           CASE WHEN p.id IS NULL THEN c.chegada ELSE p.chegada END AS chegada,
+           CASE WHEN p.id IS NULL THEN c.partida ELSE p.partida END AS partida,
+           CASE WHEN p.id IS NULL THEN CASE WHEN cardinality(c.trip_ids) = 1 THEN left(c.trip_ids[1], 100) END ELSE p.trip_id END AS trip_id
+      FROM circulacao_dias d
+      JOIN circulacoes c ON c.id = d.circulacao_id
+      LEFT JOIN LATERAL (SELECT h.* FROM circulacao_horarios_tic h
+                          WHERE h.circulacao_id = d.circulacao_id AND d.data BETWEEN h.data_inicio AND h.data_fim
+                          ORDER BY h.id LIMIT 1) p ON true;
+    CREATE INDEX ON _dias (circulacao_id, data);
+    ANALYZE _dias;
+    CREATE TEMP TABLE _percursos ON COMMIT DROP AS SELECT circulacao_id, sequencia, paragem_id FROM percursos;
+    DELETE FROM percursos;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231142643_HorariosDaCirculacao') THEN
+    ALTER TABLE percursos RENAME COLUMN circulacao_id TO horario_id;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231142643_HorariosDaCirculacao') THEN
+    ALTER TABLE circulacao_dias ADD horario_id integer;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231142643_HorariosDaCirculacao') THEN
+    CREATE TABLE horarios (
+        id integer GENERATED BY DEFAULT AS IDENTITY,
+        circulacao_id integer NOT NULL,
+        codigo character varying(10) NOT NULL,
+        designacao character varying(100),
+        chegada time without time zone,
+        partida time without time zone,
+        trip_id character varying(100),
+        origem character varying(10) NOT NULL,
+        registado_em timestamp with time zone NOT NULL,
+        CONSTRAINT pk_horarios PRIMARY KEY (id),
+        CONSTRAINT ak_horarios_id_circulacao_id UNIQUE (id, circulacao_id),
+        CONSTRAINT fk_horarios_circulacoes_circulacao_id FOREIGN KEY (circulacao_id) REFERENCES circulacoes (id) ON DELETE CASCADE
+    );
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231142643_HorariosDaCirculacao') THEN
+    CREATE TABLE calendario_horarios (
+        id integer GENERATED BY DEFAULT AS IDENTITY,
+        calendario_id integer NOT NULL,
+        horario_id integer NOT NULL,
+        de date,
+        ate date,
+        CONSTRAINT pk_calendario_horarios PRIMARY KEY (id),
+        CONSTRAINT ck_calendario_horarios_periodo CHECK (ate >= de),
+        CONSTRAINT fk_calendario_horarios_calendarios_calendario_id FOREIGN KEY (calendario_id) REFERENCES calendarios (id) ON DELETE CASCADE,
+        CONSTRAINT fk_calendario_horarios_horarios_horario_id FOREIGN KEY (horario_id) REFERENCES horarios (id) ON DELETE CASCADE
+    );
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231142643_HorariosDaCirculacao') THEN
+    -- Um horário por cada combinação diferente de chegada, partida e trip_id da circulação.
+    INSERT INTO horarios (circulacao_id, codigo, chegada, partida, trip_id, origem, registado_em)
+    SELECT circulacao_id, 'H' || row_number() OVER (PARTITION BY circulacao_id ORDER BY min(desde) NULLS LAST, min(ordem)),
+           chegada, partida, trip_id, max(origem), min(registado_em)
+      FROM (SELECT circulacao_id, chegada, partida, trip_id, origem, registado_em, data_inicio AS desde, id AS ordem
+              FROM circulacao_horarios_tic
+            UNION ALL
+            -- As horas da própria circulação, se não tiver períodos ou se tiver dias fora deles.
+            SELECT c.id, c.chegada, c.partida, CASE WHEN cardinality(c.trip_ids) = 1 THEN left(c.trip_ids[1], 100) END,
+                   CASE WHEN c.gtfs_feed_id IS NOT NULL THEN 'Gtfs' WHEN c.importacao_id IS NOT NULL THEN 'Excel' ELSE 'Manual' END,
+                   now(), f.desde, 0
+              FROM circulacoes c
+              LEFT JOIN (SELECT circulacao_id, min(data) AS desde FROM _dias WHERE NOT com_periodo GROUP BY circulacao_id) f ON f.circulacao_id = c.id
+             WHERE f.desde IS NOT NULL OR NOT EXISTS (SELECT 1 FROM circulacao_horarios_tic h WHERE h.circulacao_id = c.id)) x
+     GROUP BY circulacao_id, chegada, partida, trip_id;
+    ANALYZE horarios;
+
+    INSERT INTO percursos (horario_id, sequencia, paragem_id)
+    SELECT h.id, p.sequencia, p.paragem_id FROM _percursos p JOIN horarios h ON h.circulacao_id = p.circulacao_id;
+
+    UPDATE circulacao_dias d SET horario_id = h.id
+      FROM _dias x JOIN horarios h ON h.circulacao_id = x.circulacao_id AND h.chegada IS NOT DISTINCT FROM x.chegada
+           AND h.partida IS NOT DISTINCT FROM x.partida AND h.trip_id IS NOT DISTINCT FROM x.trip_id
+     WHERE d.circulacao_id = x.circulacao_id AND d.data = x.data;
+
+    -- Calendários: os horários dos dias que o serviço (a circulação, em todos os anos) tem no período do calendário.
+    -- Se as horas mudarem a meio, cada horário fica ligado só à sua parte (de/ate).
+    WITH servicos AS (
+        SELECT DISTINCT ON (cc.calendario_id, c.owner_id, c.operador_id, c.viagem_id)
+               cc.calendario_id, cc.circulacao_id, c.owner_id, c.operador_id, c.viagem_id, k.data_inicio, k.data_fim
+          FROM calendario_circulacoes cc JOIN circulacoes c ON c.id = cc.circulacao_id JOIN calendarios k ON k.id = cc.calendario_id
+         ORDER BY cc.calendario_id, c.owner_id, c.operador_id, c.viagem_id, cc.circulacao_id
+    ), conteudos AS (
+        SELECT h.id, concat_ws('|', coalesce(h.chegada::text, '-'), coalesce(h.partida::text, '-'), coalesce(h.trip_id, '-'),
+               (SELECT string_agg(p.paragem_id::text, ',' ORDER BY p.sequencia) FROM percursos p WHERE p.horario_id = h.id)) AS conteudo
+          FROM horarios h
+    ), dias AS (
+        SELECT s.calendario_id, s.circulacao_id, d.data, d.horario_id, k.conteudo,
+               lag(k.conteudo) OVER (PARTITION BY s.calendario_id, s.circulacao_id ORDER BY d.data, d.circulacao_id) AS anterior
+          FROM servicos s
+          JOIN circulacoes c ON c.owner_id = s.owner_id AND c.operador_id = s.operador_id AND c.viagem_id = s.viagem_id
+          JOIN circulacao_dias d ON d.circulacao_id = c.id AND d.data BETWEEN s.data_inicio AND s.data_fim
+          JOIN conteudos k ON k.id = d.horario_id
+    ), partes AS (
+        SELECT calendario_id, circulacao_id, horario_id, data,
+               lag(data) OVER w AS antes, lead(data) OVER w AS depois
+          FROM dias WHERE conteudo IS DISTINCT FROM anterior
+        WINDOW w AS (PARTITION BY calendario_id, circulacao_id ORDER BY data)
+    )
+    INSERT INTO calendario_horarios (calendario_id, horario_id, de, ate)
+    SELECT calendario_id, horario_id, CASE WHEN antes IS NOT NULL THEN data END, depois - 1 FROM partes
+    UNION ALL
+    -- Sem dias no período: o horário com as horas em vigor.
+    SELECT s.calendario_id, (SELECT h.id FROM horarios h JOIN circulacoes c ON c.id = h.circulacao_id WHERE c.id = s.circulacao_id
+                              ORDER BY (h.chegada IS NOT DISTINCT FROM c.chegada AND h.partida IS NOT DISTINCT FROM c.partida) DESC, h.id DESC LIMIT 1), NULL, NULL
+      FROM servicos s WHERE NOT EXISTS (SELECT 1 FROM partes p WHERE p.calendario_id = s.calendario_id AND p.circulacao_id = s.circulacao_id);
+
+    DO $verificar$
+    DECLARE n bigint;
+    BEGIN
+        SELECT count(*) INTO n FROM circulacao_dias d
+          LEFT JOIN _dias x ON x.circulacao_id = d.circulacao_id AND x.data = d.data
+          LEFT JOIN horarios h ON h.id = d.horario_id AND h.circulacao_id = d.circulacao_id
+         WHERE h.id IS NULL OR x.data IS NULL OR h.chegada IS DISTINCT FROM x.chegada OR h.partida IS DISTINCT FROM x.partida OR h.trip_id IS DISTINCT FROM x.trip_id;
+        IF n > 0 THEN RAISE EXCEPTION 'Migração anulada: % dia(s) ficariam sem horário ou com horas diferentes.', n; END IF;
+        SELECT count(*) INTO n FROM circulacoes c WHERE NOT EXISTS (SELECT 1 FROM horarios h WHERE h.circulacao_id = c.id);
+        IF n > 0 THEN RAISE EXCEPTION 'Migração anulada: % circulação(ões) ficariam sem horário.', n; END IF;
+    END $verificar$;
+
+    -- Conclui as verificações das chaves antes de voltar a alterar as tabelas.
+    SET CONSTRAINTS ALL IMMEDIATE;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231142643_HorariosDaCirculacao') THEN
+    DROP TABLE calendario_circulacoes;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231142643_HorariosDaCirculacao') THEN
+    DROP TABLE circulacao_horarios_tic;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231142643_HorariosDaCirculacao') THEN
+    ALTER TABLE circulacao_dias ALTER COLUMN horario_id SET NOT NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231142643_HorariosDaCirculacao') THEN
+    CREATE INDEX ix_circulacao_dias_horario_id_circulacao_id ON circulacao_dias (horario_id, circulacao_id);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231142643_HorariosDaCirculacao') THEN
+    CREATE INDEX ix_calendario_horarios_calendario_id_horario_id ON calendario_horarios (calendario_id, horario_id);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231142643_HorariosDaCirculacao') THEN
+    CREATE INDEX ix_calendario_horarios_horario_id ON calendario_horarios (horario_id);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231142643_HorariosDaCirculacao') THEN
+    CREATE UNIQUE INDEX ix_horarios_circulacao_id_codigo ON horarios (circulacao_id, codigo);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231142643_HorariosDaCirculacao') THEN
+    CREATE INDEX ix_horarios_trip_id ON horarios (trip_id);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231142643_HorariosDaCirculacao') THEN
+    ALTER TABLE circulacao_dias ADD CONSTRAINT fk_circulacao_dias_horarios_horario_id_circulacao_id FOREIGN KEY (horario_id, circulacao_id) REFERENCES horarios (id, circulacao_id) ON DELETE CASCADE;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231142643_HorariosDaCirculacao') THEN
+    ALTER TABLE percursos ADD CONSTRAINT fk_percursos_horarios_horario_id FOREIGN KEY (horario_id) REFERENCES horarios (id) ON DELETE CASCADE;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231142643_HorariosDaCirculacao') THEN
+    INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
+    VALUES ('20261231142643_HorariosDaCirculacao', '10.0.16');
+    END IF;
+END $EF$;
+COMMIT;
+
+START TRANSACTION;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231144449_CargaManual') THEN
+    ALTER TABLE operadores ADD carga_manual boolean NOT NULL DEFAULT FALSE;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231144449_CargaManual') THEN
+    ALTER TABLE calendarios ADD operador_id integer;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231144449_CargaManual') THEN
+    CREATE INDEX ix_calendarios_operador_id ON calendarios (operador_id);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231144449_CargaManual') THEN
+    ALTER TABLE calendarios ADD CONSTRAINT fk_calendarios_operadores_operador_id FOREIGN KEY (operador_id) REFERENCES operadores (id) ON DELETE SET NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231144449_CargaManual') THEN
+    UPDATE calendarios c SET operador_id = COALESCE(x.operador, x.titular)
+      FROM (SELECT l.calendario_id,
+                   CASE WHEN min(o.id) = max(o.id) THEN min(o.id) END AS operador,
+                   CASE WHEN min(COALESCE(o.grupo_id, o.id)) = max(COALESCE(o.grupo_id, o.id)) THEN min(COALESCE(o.grupo_id, o.id)) END AS titular
+              FROM calendario_horarios l
+              JOIN horarios h ON h.id = l.horario_id
+              JOIN circulacoes k ON k.id = h.circulacao_id
+              JOIN operadores o ON o.id = k.operador_id
+             GROUP BY l.calendario_id) x
+     WHERE x.calendario_id = c.id;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231144449_CargaManual') THEN
+    INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
+    VALUES ('20261231144449_CargaManual', '10.0.16');
+    END IF;
+END $EF$;
+COMMIT;
+
+START TRANSACTION;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231145419_VigenciaHorarios') THEN
+    ALTER TABLE horarios ADD vigencia_fim date;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231145419_VigenciaHorarios') THEN
+    ALTER TABLE horarios ADD vigencia_inicio date;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231145419_VigenciaHorarios') THEN
+    ALTER TABLE horarios ADD CONSTRAINT ck_horarios_vigencia CHECK (vigencia_fim >= vigencia_inicio);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231145419_VigenciaHorarios') THEN
+    INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
+    VALUES ('20261231145419_VigenciaHorarios', '10.0.16');
+    END IF;
+END $EF$;
+COMMIT;
+
+START TRANSACTION;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231154513_PedidosHorarioEDias') THEN
+    ALTER TABLE pedidos_alteracao ADD horario_designacao character varying(100);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231154513_PedidosHorarioEDias') THEN
+    ALTER TABLE pedidos_alteracao ADD horario_id integer;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231154513_PedidosHorarioEDias') THEN
+    ALTER TABLE pedido_dias ADD retirar boolean NOT NULL DEFAULT FALSE;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231154513_PedidosHorarioEDias') THEN
+    CREATE INDEX ix_pedidos_alteracao_horario_id ON pedidos_alteracao (horario_id);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231154513_PedidosHorarioEDias') THEN
+    ALTER TABLE pedidos_alteracao ADD CONSTRAINT fk_pedidos_alteracao_horarios_horario_id FOREIGN KEY (horario_id) REFERENCES horarios (id) ON DELETE SET NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231154513_PedidosHorarioEDias') THEN
+    INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
+    VALUES ('20261231154513_PedidosHorarioEDias', '10.0.16');
+    END IF;
+END $EF$;
+COMMIT;
+
+START TRANSACTION;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231161255_PlanoPartesLixo') THEN
+    CREATE TABLE plano_partes_lixo (
+        id integer GENERATED BY DEFAULT AS IDENTITY,
+        plano_operacao_id integer NOT NULL,
+        partes integer NOT NULL,
+        horarios integer NOT NULL,
+        percursos integer NOT NULL,
+        dias integer NOT NULL,
+        conteudo bytea NOT NULL,
+        apagado_em timestamp with time zone NOT NULL,
+        apagado_por character varying(256),
+        CONSTRAINT pk_plano_partes_lixo PRIMARY KEY (id),
+        CONSTRAINT fk_plano_partes_lixo_planos_operacao_plano_operacao_id FOREIGN KEY (plano_operacao_id) REFERENCES planos_operacao (id) ON DELETE CASCADE
+    );
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231161255_PlanoPartesLixo') THEN
+    CREATE INDEX ix_plano_partes_lixo_plano_operacao_id ON plano_partes_lixo (plano_operacao_id);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231161255_PlanoPartesLixo') THEN
+    INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
+    VALUES ('20261231161255_PlanoPartesLixo', '10.0.16');
+    END IF;
+END $EF$;
+COMMIT;
+
+START TRANSACTION;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231162518_TempoEmbarqueImportacao') THEN
+    ALTER TABLE horarios ADD calculada character varying(10) NOT NULL DEFAULT 'Nenhuma';
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231162518_TempoEmbarqueImportacao') THEN
+    ALTER TABLE configuracoes_terminal ADD tempo_embarque_minutos integer NOT NULL DEFAULT 14;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261231162518_TempoEmbarqueImportacao') THEN
+    INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
+    VALUES ('20261231162518_TempoEmbarqueImportacao', '10.0.16');
     END IF;
 END $EF$;
 COMMIT;

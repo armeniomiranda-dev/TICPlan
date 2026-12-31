@@ -80,6 +80,9 @@ public class ExcelUploadViewModel
 
     [Required(ErrorMessage = "Escolha o ficheiro .xlsx."), Display(Name = "Ficheiro Excel (.xlsx)")]
     public IFormFile? Ficheiro { get; set; }
+
+    /// <summary>Partes do ficheiro a importar (pode mudar-se na revisão, antes de aplicar).</summary>
+    public AppTIC.Web.Models.Domain.PartesPlano[] Partes { get; set; } = [];
 }
 
 /// <summary>
@@ -95,6 +98,8 @@ public class DestinoPlanoVm
     public AppTIC.Web.Models.Domain.PlanoOperacao? Fixo { get; set; }
     /// <summary>A importação Excel já foi aplicada: volta aos planos em vigor, sem os substituir.</summary>
     public bool JaAplicada { get; set; }
+    /// <summary>Excel sem importar circulações: só corrige as que já estão nos planos em vigor.</summary>
+    public bool SoAtualiza { get; set; }
     /// <summary>Excel: vários operadores/grupos, cada um no seu plano (não se escolhe um plano).</summary>
     public bool VariosTitulares { get; set; }
     /// <summary>Substituir: planos em vigor que serão substituídos. Importar: planos que recebem as circulações.</summary>
@@ -125,6 +130,8 @@ public class ImportacaoDetalhe
     // ---- Excel ----
     public AppTIC.Web.Services.ExcelImportPreview? Preview { get; set; }
     public DestinoPlanoVm? Destino { get; set; }
+    /// <summary>Partes do ficheiro a importar.</summary>
+    public AppTIC.Web.Models.Domain.PartesPlano Partes { get; set; } = AppTIC.Web.Models.Domain.PartesPlano.Todas;
     /// <summary>O ficheiro guardado não pôde ser lido.</summary>
     public string? Erro { get; set; }
 

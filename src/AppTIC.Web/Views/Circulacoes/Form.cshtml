@@ -5,7 +5,7 @@
     var paragens = (List<LookupItem>)ViewBag.Paragens;
     var ambitos = (List<LookupItem>)ViewBag.Ambitos;
     var categorias = (List<LookupItem>)ViewBag.Categorias;
-    var temHistorico = (bool)ViewBag.TemHistoricoTic;
+    var existente = Model.Id != 0;
     DateTime? Hora(TimeOnly? t) => t is null ? null : DateTime.Today.Add(t.Value.ToTimeSpan());
 }
 <div class="page-header"><h1>@ViewData["Title"]</h1></div>
@@ -114,15 +114,21 @@
             </div>
             <div class="col-md-3">
                 <label asp-for="Chegada" class="form-label"></label>
-                <ejs-timepicker id="Chegada" name="Chegada" value="@Hora(Model.Chegada)" enabled="@(!temHistorico)" format="HH:mm" step="5" placeholder="hh:mm"></ejs-timepicker>
+                <ejs-timepicker id="Chegada" name="Chegada" value="@Hora(Model.Chegada)" enabled="@(!existente)" format="HH:mm" step="5" placeholder="hh:mm"></ejs-timepicker>
             </div>
             <div class="col-md-3">
                 <label asp-for="Partida" class="form-label"></label>
-                <ejs-timepicker id="Partida" name="Partida" value="@Hora(Model.Partida)" enabled="@(!temHistorico)" format="HH:mm" step="5" placeholder="hh:mm"></ejs-timepicker>
+                <ejs-timepicker id="Partida" name="Partida" value="@Hora(Model.Partida)" enabled="@(!existente)" format="HH:mm" step="5" placeholder="hh:mm"></ejs-timepicker>
                 <span asp-validation-for="Partida" class="text-danger small"></span>
-                @if (temHistorico) { <div class="form-text">Com histórico: altere as horas no detalhe da circulação, por período.</div> }
+                @if (existente) { <div class="form-text">Horário em vigor. Altere-o no detalhe da circulação, em Horários.</div> }
             </div>
-            <div class="col-md-6">
+            <div class="col-md-3">
+                <label class="form-label" for="tripId">trip_id</label>
+                <input id="tripId" name="tripId" class="form-control font-monospace" maxlength="100" value="@string.Join(", ", Model.TripIds)" disabled="@existente" />
+                <span asp-validation-for="TripIds" class="text-danger small"></span>
+                <div class="form-text">@(existente ? "Um por horário: altere no detalhe da circulação." : "Identificador da viagem no GTFS / tempo real.")</div>
+            </div>
+            <div class="col-md-3">
                 <label asp-for="TempoEmbarqueMinutos" class="form-label"></label>
                 <input asp-for="TempoEmbarqueMinutos" class="form-control" type="number" min="0" max="1440" />
                 <div class="form-text">Tempo antes da partida ou depois da chegada para embarque/desembarque, caso o TIC seja início ou fim de viagem.</div>

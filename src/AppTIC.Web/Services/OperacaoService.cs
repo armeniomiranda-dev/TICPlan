@@ -183,26 +183,18 @@ public class OperacaoService(ApplicationDbContext db, IConfiguration config, ICa
                 d.Circulacao.Operador.Cor,
                 Origem = d.Circulacao.Origem == null ? null : d.Circulacao.Origem.Nome,
                 Destino = d.Circulacao.Destino == null ? null : d.Circulacao.Destino.Nome,
-                d.Circulacao.Chegada,
-                d.Circulacao.Partida,
+                d.Horario!.Chegada,
+                d.Horario.Partida,
+                d.Horario.Calculada,
                 d.Circulacao.TempoEmbarqueMinutos,
                 d.Circulacao.Categoria
             }).ToListAsync(ct);
-
-        var ids = dias.Select(d => d.CirculacaoId).ToArray();
-        var periodos = (await db.CirculacaoHorariosTic.AsNoTracking()
-            .Where(h => ids.Contains(h.CirculacaoId) && h.DataInicio <= dia && h.DataFim >= dia)
-            .Select(h => new { h.CirculacaoId, h.Chegada, h.Partida })
-            .ToListAsync(ct)).ToLookup(h => h.CirculacaoId);
 
         var meiaNoite = dia.ToDateTime(TimeOnly.MinValue);
         var lista = new List<ServicoDia>();
         foreach (var d in dias)
         {
-            var periodo = periodos[d.CirculacaoId].FirstOrDefault();
-            var chegada = periodo is not null ? periodo.Chegada : d.Chegada;
-            var partida = periodo is not null ? periodo.Partida : d.Partida;
-            var permanencia = OcupacaoTerminal.Permanencia(dia, chegada, partida, d.TempoEmbarqueMinutos ?? permanenciaPorOmissao);
+            var permanencia = OcupacaoTerminal.Permanencia(dia, d.Chegada, d.Partida, d.TempoEmbarqueMinutos ?? permanenciaPorOmissao, d.Calculada);
             if (permanencia is null) continue;
             int Min(DateTime t) => (int)Math.Round((t - meiaNoite).TotalMinutes);
             var inicio = Min(permanencia.Inicio);

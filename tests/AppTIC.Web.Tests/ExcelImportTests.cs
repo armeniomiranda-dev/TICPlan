@@ -194,7 +194,7 @@ public class ExcelImportTests : IDisposable
         var gtfsOpcoes = Options.Create(new GtfsOptions { StoragePath = _pasta, ParagensTicPorOmissao = ["100"] });
         var importacoes = new ImportacaoService(db, gtfsOpcoes, null!, new SemRegisto());
         var planos = new PlanoOperacaoService(db, importacoes, new Admin(), new SemRegisto());
-        var servico = new ExcelImportService(db, gtfsOpcoes, new SemRegisto(), new NumeracaoService(db, new Admin()), planos);
+        var servico = new ExcelImportService(db, gtfsOpcoes, new SemRegisto(), new NumeracaoService(db, new Admin()), planos, new GeracaoPlanoService(db, planos, new SemRegisto()));
         var dados = ExcelPlaneamento.Ler(Ficheiro("plano.xlsx"));
 
         var previsto = await servico.PreverAsync(lote, dados, ModoPlano.Substituir);
@@ -211,16 +211,21 @@ public class ExcelImportTests : IDisposable
         Assert.Equal(4, await db.Circulacoes.CountAsync(c => c.PlanoOperacaoId == plano.Id));
 
         db.ChangeTracker.Clear();
-        var a = await db.Circulacoes.Include(c => c.Percurso.OrderBy(p => p.Sequencia)).ThenInclude(p => p.Paragem)
-            .Include(c => c.Dias).Include(c => c.HorariosTic).Include(c => c.Operador).Include(c => c.Origem)
+        var a = await db.Circulacoes.Include(c => c.Horarios).ThenInclude(h => h.Percurso).ThenInclude(p => p.Paragem)
+            .Include(c => c.Dias).Include(c => c.Operador).Include(c => c.Origem)
             .SingleAsync(c => c.ViagemId == "008-01");
         Assert.Equal((lote.Id, "111", "201", new TimeOnly(12, 0), new TimeOnly(12, 15), 14, "AUT. 1/2026"),
             (a.ImportacaoId, a.Operador!.Nif, a.Origem!.Codigo, a.Chegada!.Value, a.Partida!.Value, a.TempoEmbarqueMinutos, a.Autorizacao));
         // O percurso guarda-se a partir da paragem do TIC.
-        Assert.Equal(["100", "1"], a.Percurso.Select(p => p.Paragem!.Codigo));
+        Assert.Equal(["100", "1"], Assert.Single(a.Horarios).Percurso.OrderBy(p => p.Sequencia).Select(p => p.Paragem!.Codigo));
         Assert.Equal(2, a.Dias.Count);
-        var periodo = Assert.Single(a.HorariosTic);
-        Assert.Equal((OrigemHorario.Excel, new DateOnly(2026, 10, 1), new DateOnly(2026, 10, 3)), (periodo.Origem, periodo.DataInicio, periodo.DataFim));
+        Assert.Equal((OrigemHorario.Excel, "H1", new TimeOnly(12, 0)), (a.Horarios[0].Origem, a.Horarios[0].Codigo, a.Horarios[0].Chegada!.Value));
+
+        // Horas mudadas à mão num dia: a importação seguinte mantém-nas.
+        db.ChangeTracker.Clear();
+        var geracao = new GeracaoPlanoService(db, planos, new SemRegisto());
+        Assert.Equal(1, await geracao.DefinirHorarioAsync(await db.Circulacoes.SingleAsync(c => c.ViagemId == "008-01"),
+            new(2026, 10, 3), new(2026, 10, 3), new(12, 30), new(12, 45)));
 
         // Revisão do ficheiro sem a 008-02: as restantes são atualizadas (sem duplicar dias) e a ausente sai do lote.
         db.ChangeTracker.Clear(); // como num pedido novo: sem as entidades lidas nas verificações acima
@@ -236,6 +241,9 @@ public class ExcelImportTests : IDisposable
         Assert.Equal(3, await db.Circulacoes.CountAsync(c => c.ImportacaoId == lote.Id));
         Assert.Equal(6, await db.CirculacaoDias.CountAsync());
         Assert.False(await db.Circulacoes.AnyAsync(c => c.ViagemId == "008-02"));
+        Assert.Equal([(new DateOnly(2026, 10, 1), new TimeOnly(12, 0), 2), (new DateOnly(2026, 10, 3), new TimeOnly(12, 30), 2)],
+            (await db.CirculacaoDias.Where(d => d.Circulacao!.ViagemId == "008-01").OrderBy(d => d.Data)
+                .Select(d => new { d.Data, d.Horario!.Chegada, N = d.Horario.Percurso.Count }).ToListAsync()).Select(d => (d.Data, d.Chegada!.Value, d.N)));
 
         // Plano no caixote de lixo: as circulações deixam de estar visíveis (a manual, sem plano, mantém-se); restaurar repõe-nas.
         plano = await db.PlanosOperacao.SingleAsync();
@@ -267,6 +275,90 @@ public class ExcelImportTests : IDisposable
         db.ChangeTracker.Clear();
         Assert.Empty(await db.PlanosOperacao.ToListAsync());
         Assert.Equal("MANUAL", (await db.Circulacoes.SingleAsync()).ViagemId);
+    }
+
+    [Theory]
+    [InlineData("12:00", null, "12:00", "12:14", HoraCalculada.Partida)]
+    [InlineData(null, "18:00", "17:46", "18:00", HoraCalculada.Chegada)]
+    [InlineData("12:00", "12:05", "12:00", "12:05", HoraCalculada.Nenhuma)]
+    [InlineData("23:55", null, "23:55", "00:09", HoraCalculada.Partida)]
+    [InlineData(null, "00:05", "23:51", "00:05", HoraCalculada.Chegada)]
+    public void PreencheAHoraEmFaltaSemMudarAOcupacao(string? chegada, string? partida, string c, string p, HoraCalculada calculada)
+    {
+        static TimeOnly? H(string? h) => h is null ? null : TimeOnly.Parse(h);
+        var r = HorarioRegras.Preencher(H(chegada), H(partida), 14);
+        Assert.Equal((H(c), H(p), calculada), r);
+        // Mesma permanência, no mesmo dia, e continua a iniciar/terminar no TIC como com a hora em falta.
+        DateOnly dia = new(2026, 10, 1);
+        Assert.Equal(OcupacaoTerminal.Permanencia(dia, H(chegada), H(partida), 14), OcupacaoTerminal.Permanencia(dia, r.Chegada, r.Partida, 99, r.Calculada));
+    }
+
+    [Fact]
+    public void AoMudarAHoraRealACalculadaAcompanha()
+    {
+        var termina = new Horario { Chegada = new(12, 0), Partida = new(12, 14), Calculada = HoraCalculada.Partida };
+        (TimeOnly?, TimeOnly?, HoraCalculada) T(int h, int m, int h2, int m2, HoraCalculada c) => (new(h, m), new(h2, m2), c);
+        Assert.Equal(T(13, 0, 13, 14, HoraCalculada.Partida), HorarioRegras.Ajustar(termina, new(13, 0), new(12, 14)));
+        Assert.Equal(T(13, 0, 13, 14, HoraCalculada.Partida), HorarioRegras.Ajustar(termina, new(13, 0), null));
+        Assert.Equal(T(12, 0, 12, 20, HoraCalculada.Partida), HorarioRegras.Ajustar(termina, new(12, 0), new(12, 20)));
+        Assert.Equal((null, new TimeOnly(15, 0), HoraCalculada.Nenhuma), HorarioRegras.Ajustar(termina, null, new(15, 0)));
+        var inicia = new Horario { Chegada = new(23, 51), Partida = new(0, 5), Calculada = HoraCalculada.Chegada };
+        Assert.Equal(T(0, 16, 0, 30, HoraCalculada.Chegada), HorarioRegras.Ajustar(inicia, new(23, 51), new(0, 30)));
+        var passa = new Horario { Chegada = new(12, 0), Partida = new(12, 14) };
+        Assert.Equal((new TimeOnly(13, 0), null, HoraCalculada.Nenhuma), HorarioRegras.Ajustar(passa, new(13, 0), null));
+    }
+
+    [Fact]
+    public async Task ImportaComAsDuasHorasPreenchidas()
+    {
+        await using var conexao = new SqliteConnection("Data Source=:memory:");
+        await conexao.OpenAsync();
+        var opcoes = new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(conexao).UseSnakeCaseNamingConvention().Options;
+        await using var db = new ApplicationDbContext(opcoes, new Admin());
+        await db.Database.EnsureCreatedAsync();
+        db.Users.Add(new ApplicationUser { Id = "admin", UserName = "admin" });
+        var lote = new Importacao { OwnerId = "admin", Origem = ImportacaoOrigem.Excel, Nome = "v1" };
+        db.Importacoes.Add(lote);
+        await db.SaveChangesAsync();
+        var gtfsOpcoes = Options.Create(new GtfsOptions { StoragePath = _pasta, ParagensTicPorOmissao = ["100"] });
+        var planos = new PlanoOperacaoService(db, new ImportacaoService(db, gtfsOpcoes, null!, new SemRegisto()), new Admin(), new SemRegisto());
+        var servico = new ExcelImportService(db, gtfsOpcoes, new SemRegisto(), new NumeracaoService(db, new Admin()), planos, new GeracaoPlanoService(db, planos, new SemRegisto()));
+        var dados = ExcelPlaneamento.Ler(Ficheiro("horas.xlsx"));
+        async Task<string> Horas()
+        {
+            db.ChangeTracker.Clear();
+            Assert.Equal(0, await db.Circulacoes.CountAsync(c => c.Chegada == null || c.Partida == null));
+            return string.Join("|", (await db.Horarios.OrderBy(h => h.Circulacao!.ViagemId).Select(h => new { h.Circulacao!.ViagemId, h.Chegada, h.Partida, h.Calculada, h.Circulacao.TempoEmbarqueMinutos }).ToListAsync())
+                .Select(h => $"{h.ViagemId} {h.Chegada:HH:mm}-{h.Partida:HH:mm} {h.Calculada} {h.TempoEmbarqueMinutos}"));
+        }
+
+        var previsto = await servico.PreverAsync(lote, dados, ModoPlano.ImportarNoSelecionado);
+        Assert.Equal((14, 1, 2), (previsto.TempoEmbarque, previsto.Terminam, previsto.Iniciam));
+        await servico.AplicarAsync(lote, dados, false, ModoPlano.ImportarNoSelecionado);
+        Assert.Equal("008-01 12:00-12:15 Nenhuma 14|008-02 06:00-06:14 Partida 14|X1/9003 17:46-18:00 Chegada 14|X1/9004 20:46-21:00 Chegada 14", await Horas());
+
+        // As viagens que terminam no TIC não contam como partidas, nem as que iniciam como chegadas.
+        var config = new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build();
+        var resumo = await new OcupacaoTerminal(db, config).DoPeriodoAsync(new(2026, 1, 1), new(2026, 12, 31));
+        var dias = await db.CirculacaoDias.GroupBy(d => d.Horario!.Calculada).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(g => g.Key, g => g.N);
+        Assert.Equal((dias.GetValueOrDefault(HoraCalculada.Chegada), dias.GetValueOrDefault(HoraCalculada.Partida), dias.GetValueOrDefault(HoraCalculada.Nenhuma)),
+            (resumo.Origem, resumo.Destino, resumo.Passagem));
+
+        // Outro tempo no backoffice: voltar a importar (tudo ou só os horários) corrige as horas, sem duplicar horários.
+        foreach (var (minutos, partes, esperado) in new[]
+        {
+            (20, PartesPlano.Todas, "008-01 12:00-12:15 Nenhuma 14|008-02 06:00-06:20 Partida 20|X1/9003 17:40-18:00 Chegada 20|X1/9004 20:40-21:00 Chegada 20"),
+            (10, PartesPlano.Horarios, "008-01 12:00-12:15 Nenhuma 14|008-02 06:00-06:10 Partida 10|X1/9003 17:50-18:00 Chegada 10|X1/9004 20:50-21:00 Chegada 10")
+        })
+        {
+            db.ChangeTracker.Clear();
+            var linha = await db.ConfiguracoesTerminal.SingleOrDefaultAsync() ?? db.ConfiguracoesTerminal.Add(new ConfiguracaoTerminal()).Entity;
+            linha.TempoEmbarqueMinutos = minutos;
+            await db.SaveChangesAsync();
+            db.ChangeTracker.Clear();
+            await servico.AplicarAsync(await db.Importacoes.SingleAsync(), dados, false, ModoPlano.ImportarNoSelecionado, partes);
+            Assert.Equal(esperado, await Horas());
+        }
     }
 
     [Fact]
@@ -319,7 +411,7 @@ public class ExcelImportTests : IDisposable
         await db.SaveChangesAsync();
         var gtfsOpcoes = Options.Create(new GtfsOptions { StoragePath = _pasta, ParagensTicPorOmissao = ["100"] });
         var planos = new PlanoOperacaoService(db, new ImportacaoService(db, gtfsOpcoes, null!, new SemRegisto()), new Admin(), new SemRegisto());
-        var servico = new ExcelImportService(db, gtfsOpcoes, new SemRegisto(), new NumeracaoService(db, new Admin()), planos);
+        var servico = new ExcelImportService(db, gtfsOpcoes, new SemRegisto(), new NumeracaoService(db, new Admin()), planos, new GeracaoPlanoService(db, planos, new SemRegisto()));
         var dados = ExcelPlaneamento.Ler(Ficheiro("plano.xlsx"));
         dados.Circulacoes.Single(c => c.ViagemId == "008-01").Dias.Add(new DateOnly(2027, 1, 2));
         dados.Fim = new DateOnly(2027, 1, 2);
@@ -330,7 +422,7 @@ public class ExcelImportTests : IDisposable
         Assert.Equal("2026–2027", lote.AnosPlano);
         db.ChangeTracker.Clear();
         Assert.Equal([2026, 2027], await db.PlanosOperacao.Select(p => p.Ano).OrderBy(a => a).ToListAsync());
-        var c2027 = await db.Circulacoes.Include(c => c.Dias).Include(c => c.HorariosTic).SingleAsync(c => c.PlanoOperacao!.Ano == 2027);
+        var c2027 = await db.Circulacoes.Include(c => c.Dias).SingleAsync(c => c.PlanoOperacao!.Ano == 2027);
         Assert.Equal(("008-01", new DateOnly(2027, 1, 2)), (c2027.ViagemId, Assert.Single(c2027.Dias).Data));
         Assert.False(await db.CirculacaoDias.AnyAsync(d => d.Data.Year != d.Circulacao!.PlanoOperacao!.Ano));
 
@@ -357,10 +449,12 @@ public class ExcelImportTests : IDisposable
         await db.Database.EnsureCreatedAsync();
         db.Users.Add(new ApplicationUser { Id = "admin", UserName = "admin" });
         var op = new Operador { Nif = "B", Designacao = "Operador", OwnerId = "admin" };
-        var nova = new Circulacao { ViagemId = "V1", OwnerId = "admin", Operador = op, IdTic = "8001", Partida = new TimeOnly(8, 0) };
+        var nova = new Circulacao { ViagemId = "V1", OwnerId = "admin", Operador = op, IdTic = "8001", Partida = new TimeOnly(8, 0),
+            Horarios = [new() { Codigo = "H1", Partida = new TimeOnly(8, 0) }] };
         // Antiga sem plano, com dias nos dois anos.
         var antiga = new Circulacao { ViagemId = "V2", OwnerId = "admin", Operador = op,
-            Dias = [new() { Data = new(2026, 12, 30) }, new() { Data = new(2027, 1, 5) }] };
+            Horarios = [new() { Codigo = "H1", Partida = new TimeOnly(9, 0) }] };
+        antiga.Dias = [new() { Data = new(2026, 12, 30), Horario = antiga.Horarios[0] }, new() { Data = new(2027, 1, 5), Horario = antiga.Horarios[0] }];
         db.Circulacoes.AddRange(nova, antiga);
         await db.SaveChangesAsync();
         db.ChangeTracker.Clear();
@@ -372,20 +466,20 @@ public class ExcelImportTests : IDisposable
             .Select(c => (c.PlanoOperacao?.Ano, string.Join(",", c.Dias.Select(d => d.Data).Order().Select(d => d.ToString("yyyyMMdd"))))).OrderBy(x => x.Ano).ToList();
 
         // Dias em dois anos: os dois planos são criados e a circulação fica em ambos.
-        nova = await db.Circulacoes.SingleAsync(c => c.ViagemId == "V1");
-        await geracao.MarcarDiasAsync(nova, [new(2026, 12, 31), new(2027, 1, 1)]);
+        nova = await db.Circulacoes.Include(c => c.Horarios).ThenInclude(h => h.Percurso).SingleAsync(c => c.ViagemId == "V1");
+        await geracao.MarcarDiasAsync(nova, [new(2026, 12, 31), new(2027, 1, 1)], nova.Horarios[0]);
         Assert.Equal([(2026, "20261231"), (2027, "20270101")], await Estado("V1"));
         Assert.All(await db.Circulacoes.Where(c => c.ViagemId == "V1").ToListAsync(), c => Assert.Equal("8001", c.IdTic));
         // Repetir não duplica; desmarcar chega a todos os anos.
-        await geracao.MarcarDiasAsync(nova, [new(2027, 1, 1), new(2027, 1, 2)]);
+        await geracao.MarcarDiasAsync(nova, [new(2027, 1, 1), new(2027, 1, 2)], nova.Horarios[0]);
         Assert.Equal([(2026, "20261231"), (2027, "20270101,20270102")], await Estado("V1"));
         await geracao.DesmarcarDiasAsync(nova, [new(2026, 12, 31), new(2027, 1, 1)]);
         Assert.Equal([(2026, ""), (2027, "20270102")], await Estado("V1"));
 
         // A antiga: marcar em 2026 leva os dias de 2026 para o plano e deixa os de 2027 como estavam.
         db.ChangeTracker.Clear();
-        antiga = await db.Circulacoes.SingleAsync(c => c.ViagemId == "V2");
-        await geracao.MarcarDiasAsync(antiga, [new(2026, 12, 31)]);
+        antiga = await db.Circulacoes.Include(c => c.Horarios).ThenInclude(h => h.Percurso).SingleAsync(c => c.ViagemId == "V2");
+        await geracao.MarcarDiasAsync(antiga, [new(2026, 12, 31)], antiga.Horarios[0]);
         Assert.Equal([(null, "20270105"), (2026, "20261230,20261231")], await Estado("V2"));
         Assert.Equal(2, await db.PlanosOperacao.CountAsync());
     }
@@ -402,7 +496,7 @@ public class ExcelImportTests : IDisposable
         await db.SaveChangesAsync();
         var gtfsOpcoes = Options.Create(new GtfsOptions { StoragePath = _pasta, ParagensTicPorOmissao = ["100"] });
         var planos = new PlanoOperacaoService(db, new ImportacaoService(db, gtfsOpcoes, null!, new SemRegisto()), new Admin(), new SemRegisto());
-        var servico = new ExcelImportService(db, gtfsOpcoes, new SemRegisto(), new NumeracaoService(db, new Admin()), planos);
+        var servico = new ExcelImportService(db, gtfsOpcoes, new SemRegisto(), new NumeracaoService(db, new Admin()), planos, new GeracaoPlanoService(db, planos, new SemRegisto()));
         var dados = ExcelPlaneamento.Ler(Ficheiro("plano.xlsx"));
 
         var lote1 = new Importacao { OwnerId = "admin", Origem = ImportacaoOrigem.Excel, Nome = "v1" };
@@ -429,6 +523,153 @@ public class ExcelImportTests : IDisposable
         var r = await servico.AplicarAsync(lote3, dados, false, ModoPlano.ImportarNoSelecionado);
         Assert.Equal((0, 4), (r.CirculacoesNovas, r.CirculacoesAtualizadas));
         Assert.Equal(2, await db.PlanosOperacao.CountAsync());
+    }
+
+    /// <summary>
+    /// Correções a um plano: apagar só algumas partes e voltar a importá-las de outro Excel, sem mexer nas circulações.
+    /// </summary>
+    [Fact]
+    public async Task ApagaEImportaSoAlgumasPartes()
+    {
+        await using var conexao = new SqliteConnection("Data Source=:memory:");
+        await conexao.OpenAsync();
+        var opcoes = new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(conexao).UseSnakeCaseNamingConvention().Options;
+        await using var db = new ApplicationDbContext(opcoes, new Admin());
+        await db.Database.EnsureCreatedAsync();
+        db.Users.Add(new ApplicationUser { Id = "admin", UserName = "admin" });
+        var lote = new Importacao { OwnerId = "admin", Origem = ImportacaoOrigem.Excel, Nome = "v1" };
+        var correcao = new Importacao { OwnerId = "admin", Origem = ImportacaoOrigem.Excel, Nome = "v2" };
+        db.Importacoes.AddRange(lote, correcao);
+        await db.SaveChangesAsync();
+        var (loteId, correcaoId) = (lote.Id, correcao.Id);
+        var gtfsOpcoes = Options.Create(new GtfsOptions { StoragePath = _pasta, ParagensTicPorOmissao = ["100"] });
+        var planos = new PlanoOperacaoService(db, new ImportacaoService(db, gtfsOpcoes, null!, new SemRegisto()), new Admin(), new SemRegisto());
+        var geracao = new GeracaoPlanoService(db, planos, new SemRegisto());
+        var servico = new ExcelImportService(db, gtfsOpcoes, new SemRegisto(), new NumeracaoService(db, new Admin()), planos, geracao);
+        var original = Ficheiro("v1.xlsx");
+        await servico.AplicarAsync(lote, ExcelPlaneamento.Ler(original), false, ModoPlano.ImportarNoSelecionado);
+        var planoId = (await db.PlanosOperacao.SingleAsync()).Id;
+        // Um calendário (regra) ligado a um horário do plano e o trip_id indicado à mão.
+        var h0 = await db.Horarios.SingleAsync(h => h.Circulacao!.ViagemId == "008-01");
+        h0.TripId = "T1";
+        db.Calendarios.Add(new Calendario { OwnerId = "admin", Descricao = "Regra", DataInicio = new(2026, 1, 1), DataFim = new(2026, 12, 31), Horarios = [new() { HorarioId = h0.Id }] });
+        await db.SaveChangesAsync();
+        await geracao.AtualizarVigenteAsync([h0.CirculacaoId]);
+
+        // Folha corrigida: 008-01 com outra designação, outras horas, percurso direto do TIC a Bragança e só dia 2.
+        ExcelDados Corrigida()
+        {
+            var d = ExcelPlaneamento.Ler(original);
+            var i = d.Circulacoes.FindIndex(c => c.ViagemId == "008-01");
+            var a = d.Circulacoes[i];
+            var nova = new ExcelCirculacao
+            {
+                Linha = a.Linha, Nif = a.Nif, Codigo = a.Codigo, ViagemId = a.ViagemId, DesignacaoLinha = "OUTRA", OrigemCodigo = a.OrigemCodigo, DestinoCodigo = a.DestinoCodigo,
+                Chegada = new(13, 0), Partida = new(13, 10), Percurso = ["1", "100", "201"]
+            };
+            nova.Dias.Add(new(2026, 10, 2));
+            d.Circulacoes[i] = nova;
+            return d;
+        }
+        async Task<ExcelImportResultado> Importar(ExcelDados d, PartesPlano partes)
+        {
+            db.ChangeTracker.Clear();
+            return await servico.AplicarAsync(await db.Importacoes.SingleAsync(i => i.Id == correcaoId), d, true, ModoPlano.Substituir, partes);
+        }
+        async Task<(string Horas, string Percurso, string Dias)> Estado()
+        {
+            db.ChangeTracker.Clear();
+            var c = await db.Circulacoes.AsSplitQuery().Include(c => c.Dias).Include(c => c.Horarios).ThenInclude(h => h.Percurso).ThenInclude(p => p.Paragem).SingleAsync(c => c.ViagemId == "008-01");
+            Assert.Equal((loteId, planoId, "Bragança/Lisboa"), (c.ImportacaoId, c.PlanoOperacaoId, c.DesignacaoLinha));
+            Assert.All(c.Dias, d => Assert.Contains(c.Horarios, h => h.Id == d.HorarioId));
+            return (string.Join("|", c.Horarios.OrderBy(h => h.Id).Select(h => $"{h.Codigo} {h.Chegada:HH:mm}-{h.Partida:HH:mm} {h.TripId}")),
+                string.Join("|", c.Horarios.OrderBy(h => h.Id).Select(h => string.Join(",", h.Percurso.OrderBy(p => p.Sequencia).Select(p => p.Paragem!.Codigo)))),
+                string.Join(",", c.Dias.OrderBy(d => d.Data).Select(d => d.Data.Day)));
+        }
+        async Task<PlanoOperacao> Plano() { db.ChangeTracker.Clear(); return await db.PlanosOperacao.SingleAsync(); }
+        Assert.Equal(("H1 12:00-12:15 T1", "100,1", "1,3"), await Estado());
+
+        // Uma parte de cada vez, sem apagar: só essa muda, no mesmo horário.
+        var r = await Importar(Corrigida(), PartesPlano.Horarios);
+        Assert.Equal((0, 4, 0, 0, 0), (r.CirculacoesNovas, r.CirculacoesAtualizadas, r.Removidas, r.Dias, r.SemCirculacao));
+        Assert.Equal(("H1 13:00-13:10 T1", "100,1", "1,3"), await Estado());
+        await Importar(Corrigida(), PartesPlano.Percursos);
+        Assert.Equal(("H1 13:00-13:10 T1", "100,201", "1,3"), await Estado());
+        await Importar(Corrigida(), PartesPlano.Calendarios);
+        Assert.Equal(("H1 13:00-13:10 T1", "100,201", "2"), await Estado());
+
+        // Horário usado também fora do período da folha: esses dias ficam como estavam e a regra divide-se.
+        var h1 = await db.Horarios.AsNoTracking().SingleAsync(h => h.Circulacao!.ViagemId == "008-01");
+        db.CirculacaoDias.Add(new CirculacaoDia { CirculacaoId = h1.CirculacaoId, HorarioId = h1.Id, Data = new(2026, 11, 5) });
+        await db.SaveChangesAsync();
+        await Importar(ExcelPlaneamento.Ler(original), PartesPlano.Horarios);
+        Assert.Equal(("H1 13:00-13:10 T1|H2 12:00-12:15 T1", "100,201|100,201", "2,5"), await Estado());
+        Assert.Equal(["H1", "H1", "H2"], await db.CalendarioHorarios.Select(l => l.Horario!.Codigo).OrderBy(x => x).ToListAsync());
+
+        // Apagar só os calendários: os horários e os percursos ficam; importar só os calendários repõe os dias.
+        await planos.ApagarPartesAsync(await Plano(), PartesPlano.Calendarios);
+        Assert.Equal(("H1 13:00-13:10 T1|H2 12:00-12:15 T1", "100,201|100,201", ""), await Estado());
+        Assert.Empty(await db.Calendarios.ToListAsync());
+        await planos.ApagarPartesAsync(await Plano(), PartesPlano.Percursos);
+        Assert.Empty(await db.Percursos.ToListAsync());
+
+        // Restaurar do caixote de lixo: os dias, a regra (com as ligações) e os percursos voltam como estavam.
+        var lixo = new PartesLixoService(db, planos, geracao, new SemRegisto());
+        async Task<int> NoLixo(PartesPlano partes) => (await lixo.ListarAsync()).First(x => x.Partes == partes).Id;
+        async Task Repor(PartesPlano partes) => Assert.Equal(0, (await lixo.RestaurarAsync(await NoLixo(partes)))!.Ignorados);
+        await Repor(PartesPlano.Percursos);
+        await Repor(PartesPlano.Calendarios);
+        Assert.Equal(("H1 13:00-13:10 T1|H2 12:00-12:15 T1", "100,201|100,201", "2,5"), await Estado());
+        Assert.Equal(["H1", "H1", "H2"], await db.CalendarioHorarios.Select(l => l.Horario!.Codigo).OrderBy(x => x).ToListAsync());
+        Assert.Empty(await lixo.ListarAsync());
+
+        // Com os horários também no lixo, os percursos só se restauram depois deles; e os horários trazem tudo.
+        await planos.ApagarPartesAsync(await Plano(), PartesPlano.Percursos);
+        await planos.ApagarPartesAsync(await Plano(), PartesPlano.Horarios);
+        var percursosId = await NoLixo(PartesPlano.Percursos);
+        await Assert.ThrowsAsync<InvalidDataException>(() => lixo.RestaurarAsync(percursosId));
+        await Repor(PartesPlano.Servico);
+        await Repor(PartesPlano.Percursos);
+        Assert.Equal(("H1 13:00-13:10 T1|H2 12:00-12:15 T1", "100,201|100,201", "2,5"), await Estado());
+        Assert.Equal(3, await db.CalendarioHorarios.CountAsync());
+        Assert.Empty(await lixo.ListarAsync());
+
+        // Apagar os horários leva os percursos e os calendários; as circulações ficam.
+        var (_, apagadas) = await planos.ApagarPartesAsync(await Plano(), PartesPlano.Horarios);
+        Assert.Equal(PartesPlano.Servico, apagadas);
+        Assert.Equal(("", "", ""), await Estado());
+        Assert.Equal((4, 0, 0, 0), await db.Circulacoes.CountAsync() is var n ? (n, await db.Horarios.CountAsync(), await db.CirculacaoDias.CountAsync(), await db.Circulacoes.CountAsync(c => c.Chegada != null || c.Partida != null)) : default);
+
+        // Sem horários não há onde pôr os dias: fica em conflito.
+        Assert.Equal(4, (await servico.PreverAsync(correcao, Corrigida(), ModoPlano.Substituir, PartesPlano.Calendarios)).EmConflito);
+
+        // Repor horários, percursos e calendários: mesmo plano, mesmas circulações (e o trip_id que tinham).
+        var comNova = Corrigida();
+        var extra = new ExcelCirculacao { Linha = 99, Nif = "111", Codigo = "NOVA", ViagemId = "NOVA", Partida = new(9, 0) };
+        extra.Dias.Add(new(2026, 10, 1));
+        comNova.Circulacoes.Add(extra);
+        var p = await servico.PreverAsync(correcao, comNova, ModoPlano.Substituir, PartesPlano.Servico);
+        Assert.Equal((0, 4, 0, 1, 0), (p.Novas, p.Atualizar, p.EmConflito, p.SemCirculacao, p.ParagensAtualizar));
+        r = await Importar(comNova, PartesPlano.Servico);
+        Assert.Equal((0, 4, 0, 6, 1), (r.CirculacoesNovas, r.CirculacoesAtualizadas, r.Removidas, r.Dias, r.SemCirculacao));
+        Assert.Equal(("H1 13:00-13:10 T1", "100,201", "2"), await Estado());
+        Assert.Equal((1, 4), (await db.PlanosOperacao.CountAsync(), await db.Circulacoes.CountAsync()));
+
+        // Restaurar os antigos por cima dos importados: os importados trocam para o lixo, e vice-versa.
+        await Repor(PartesPlano.Servico);
+        Assert.Equal(("H1 13:00-13:10 T1|H2 12:00-12:15 T1", "|", "2,5"), await Estado() is var e ? (e.Horas, "|", e.Dias) : default);
+        Assert.Single(await lixo.ListarAsync());
+        await Repor(PartesPlano.Servico);
+        Assert.Equal(("H1 13:00-13:10 T1", "100,201", "2"), await Estado());
+
+        // Apagar definitivamente só a cópia do lixo não mexe no plano.
+        Assert.NotNull(await lixo.EliminarAsync(await NoLixo(PartesPlano.Servico)));
+        Assert.Empty(await lixo.ListarAsync());
+        Assert.Equal(("H1 13:00-13:10 T1", "100,201", "2"), await Estado());
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => Importar(Corrigida(), PartesPlano.Nenhuma));
+        var plano = await Plano();
+        await Assert.ThrowsAsync<InvalidDataException>(() => planos.ApagarPartesAsync(plano, PartesPlano.Paragens));
     }
 
     [Fact]

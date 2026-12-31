@@ -43,7 +43,7 @@
                             @if (l.SemIdTic > 0)
                             {
                                 <form asp-action="AtribuirEmFalta" asp-route-operadorId="@l.OperadorId" method="post" class="d-inline"
-                                      onsubmit="return confirm('Atribuir ID TIC às @l.SemIdTic circulação(ões) sem ID TIC?')">
+                                      data-confirmar="Atribuir ID TIC às @l.SemIdTic circulação(ões) sem ID TIC?">
                                     <button class="btn btn-sm btn-link p-0">@l.SemIdTic — atribuir</button>
                                 </form>
                             }
@@ -55,7 +55,7 @@
                                 <input type="number" name="prefixo" min="1" max="999" value="@l.Prefixo" class="form-control form-control-sm" style="width: 80px" />
                                 <button class="btn btn-sm btn-outline-primary">Alterar</button>
                                 <button class="btn btn-sm btn-outline-danger" name="prefixo" value="" title="Retirar prefixo"
-                                        onclick="return confirm('Retirar o prefixo? Os ID TIC já atribuídos mantêm-se.')"><i class="bi bi-x-lg"></i></button>
+                                        data-confirmar="Retirar o prefixo? Os ID TIC já atribuídos mantêm-se."><i class="bi bi-x-lg"></i></button>
                             </form>
                         </td>
                     </tr>

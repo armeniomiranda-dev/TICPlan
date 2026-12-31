@@ -28,7 +28,7 @@
     ficam na circulação original, que entra no plano do outro ano quando o gerar.
 </p>
 
-<form method="post" asp-action="Gerar" id="formGerar">
+<form method="post" asp-action="Gerar" id="formGerar" data-desativar="true">
     <input type="hidden" name="ano" value="@ano" />
     @if (titular is not null) { <input type="hidden" name="titular" value="@titular" /> }
     <div class="card mb-3">
@@ -93,17 +93,13 @@
             function atualizar() {
                 const t = totais();
                 botao.disabled = t.planos === 0;
+                botao.dataset.confirmar = `Gerar o plano de @ano de ${t.planos} operador(es) e associar ${t.circulacoes} circulação(ões)?`;
                 resumo.textContent = t.planos ? `(${t.planos} operador(es), ${t.circulacoes} circulação(ões))` : '';
                 todos.checked = caixas.length > 0 && t.planos === caixas.length;
                 todos.disabled = caixas.length === 0;
             }
             caixas.forEach(c => c.addEventListener('change', atualizar));
             todos.addEventListener('change', () => { caixas.forEach(c => c.checked = todos.checked); atualizar(); });
-            document.getElementById('formGerar').addEventListener('submit', e => {
-                const t = totais();
-                if (!confirm(`Gerar o plano de @ano de ${t.planos} operador(es) e associar ${t.circulacoes} circulação(ões)?`)) { e.preventDefault(); return; }
-                botao.disabled = true;
-            });
             atualizar();
         })();
     </script>

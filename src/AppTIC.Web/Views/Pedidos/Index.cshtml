@@ -9,7 +9,7 @@
         <a class="btn btn-primary" asp-action="Criar" asp-route-tipo="@TipoPedido.NovaCirculacao"><i class="bi bi-plus-circle"></i> Pedido de nova circulação</a>
     }
 </div>
-<p class="small text-muted">Alteração e remoção de uma circulação pedem-se no detalhe da circulação.</p>
+<p class="small text-muted">Alterações de horas, novos horários, alterações de dias e remoções pedem-se no detalhe da circulação.</p>
 
 @if (ViewBag.Pendentes is List<PedidoPendenteRow> { Count: > 0 } pendentes)
 {
@@ -18,7 +18,7 @@
         <div class="card-header d-flex flex-wrap align-items-center gap-2">
             <span class="fw-semibold"><i class="bi bi-calendar2-check"></i> Cabe no planeamento? — pedidos pendentes</span>
             <span class="badge text-bg-warning">@pendentes.Count</span>
-            <span class="small text-muted">Novas circulações e alterações de horas, comparadas com o planeamento otimizado de cada dia pedido.</span>
+            <span class="small text-muted">Novas circulações, horários, horas e dias, comparados com o planeamento otimizado de cada dia pedido.</span>
         </div>
         <div class="card-body">
             <div class="row g-2 align-items-end small mb-2">

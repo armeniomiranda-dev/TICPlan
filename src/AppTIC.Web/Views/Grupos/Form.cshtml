@@ -19,10 +19,6 @@
                 <input asp-for="Abreviatura" class="form-control" />
             </div>
             <div class="col-md-3">
-                <label asp-for="Nif" class="form-label"></label>
-                <input asp-for="Nif" class="form-control" />
-            </div>
-            <div class="col-md-3">
                 <label asp-for="PrefixoIdTic" class="form-label"></label>
                 <input asp-for="PrefixoIdTic" type="number" min="1" max="999" class="form-control" placeholder="ex.: 8 → 8001…" />
             </div>
@@ -47,11 +43,11 @@
                     <div class="row row-cols-1 row-cols-md-2 g-1" id="membros">
                         @foreach (var o in operadores)
                         {
-                            <div class="col membro" data-nome="@o.Nome.ToLowerInvariant() @o.Nif">
+                            <div class="col membro" data-nome="@o.Nome.ToLowerInvariant()">
                                 <div class="form-check">
                                     <input class="form-check-input" type="checkbox" name="Membros" value="@o.Id" id="m@(o.Id)" checked="@Model.Membros.Contains(o.Id)" />
                                     <label class="form-check-label small" for="m@(o.Id)">
-                                        @o.Nome <span class="text-muted">@o.Nif · @o.NumCirculacoes circ.</span>
+                                        @o.Nome <span class="text-muted">@o.NumCirculacoes circ.</span>
                                         @if (o.GrupoAtual is not null) { <span class="badge text-bg-warning">em @o.GrupoAtual</span> }
                                     </label>
                                 </div>

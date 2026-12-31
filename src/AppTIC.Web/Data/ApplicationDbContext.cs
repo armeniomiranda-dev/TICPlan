@@ -3,6 +3,7 @@ using AppTIC.Web.Models.Domain;
 using AppTIC.Web.Services;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 
 namespace AppTIC.Web.Data;
 
@@ -27,10 +28,15 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
     public DbSet<Circulacao> Circulacoes => Set<Circulacao>();
     public DbSet<CirculacaoDia> CirculacaoDias => Set<CirculacaoDia>();
     public DbSet<PercursoParagem> Percursos => Set<PercursoParagem>();
-    public DbSet<CirculacaoHorarioTic> CirculacaoHorariosTic => Set<CirculacaoHorarioTic>();
+    public DbSet<Horario> Horarios => Set<Horario>();
+    public DbSet<FeriadoTipo> FeriadoTipos => Set<FeriadoTipo>();
+    public DbSet<Feriado> Feriados => Set<Feriado>();
+    public DbSet<Calendario> Calendarios => Set<Calendario>();
+    public DbSet<CalendarioHorario> CalendarioHorarios => Set<CalendarioHorario>();
     public DbSet<GtfsFeed> GtfsFeeds => Set<GtfsFeed>();
     public DbSet<Importacao> Importacoes => Set<Importacao>();
     public DbSet<PlanoOperacao> PlanosOperacao => Set<PlanoOperacao>();
+    public DbSet<PlanoParteLixo> PlanoPartesLixo => Set<PlanoParteLixo>();
     public DbSet<ConfiguracaoTerminal> ConfiguracoesTerminal => Set<ConfiguracaoTerminal>();
     public DbSet<RegistoAtividade> Registos => Set<RegistoAtividade>();
     public DbSet<PedidoAlteracao> PedidosAlteracao => Set<PedidoAlteracao>();
@@ -110,6 +116,8 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
             e.HasOne(x => x.Importacao).WithMany(i => i.Circulacoes).HasForeignKey(x => x.ImportacaoId).OnDelete(DeleteBehavior.SetNull);
             e.HasOne(x => x.Declaracao).WithMany(d => d.Circulacoes).HasForeignKey(x => x.DeclaracaoId).OnDelete(DeleteBehavior.SetNull);
             e.HasIndex(x => x.IdTic);
+            // Pesquisa por trip_id (tempo real): trip_ids @> ARRAY['...'].
+            e.HasIndex(x => x.TripIds).HasMethod("gin");
         });
 
         b.Entity<Importacao>(e =>
@@ -135,32 +143,92 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
             e.HasOne(x => x.Anterior).WithMany().HasForeignKey(x => x.AnteriorId).OnDelete(DeleteBehavior.SetNull);
         });
 
+        b.Entity<PlanoParteLixo>(e =>
+        {
+            e.ToTable("plano_partes_lixo");
+            e.HasOne(x => x.PlanoOperacao).WithMany().HasForeignKey(x => x.PlanoOperacaoId).OnDelete(DeleteBehavior.Cascade);
+        });
+
         b.Entity<CirculacaoDia>(e =>
         {
             e.HasKey(x => new { x.CirculacaoId, x.Data });
             e.HasIndex(x => x.Data);
             e.HasOne(x => x.Circulacao).WithMany(c => c.Dias).HasForeignKey(x => x.CirculacaoId).OnDelete(DeleteBehavior.Cascade);
+            // Chave composta: o horário do dia tem de ser da própria circulação.
+            e.HasOne(x => x.Horario).WithMany(h => h.Dias).HasForeignKey(x => new { x.HorarioId, x.CirculacaoId })
+                .HasPrincipalKey(h => new { h.Id, h.CirculacaoId }).OnDelete(DeleteBehavior.Cascade);
+            e.HasQueryFilter(x => (_isAdmin || x.Circulacao!.OperadorId == _operadorId || x.Circulacao.Operador!.GrupoId == _operadorId)
+                && (x.Circulacao!.PlanoOperacaoId == null || x.Circulacao.PlanoOperacao!.Estado == EstadoPlano.EmVigor));
+        });
+
+        b.Entity<Horario>(e =>
+        {
+            e.ToTable("horarios", t => t.HasCheckConstraint("ck_horarios_vigencia", "vigencia_fim >= vigencia_inicio"));
+            e.HasIndex(x => new { x.CirculacaoId, x.Codigo }).IsUnique();
+            e.HasIndex(x => x.TripId);
+            e.Property(x => x.Calculada).HasConversion<string>().HasMaxLength(10);
+            e.Property(x => x.Origem).HasConversion<string>().HasMaxLength(10);
+            e.HasOne(x => x.Circulacao).WithMany(c => c.Horarios).HasForeignKey(x => x.CirculacaoId).OnDelete(DeleteBehavior.Cascade);
             e.HasQueryFilter(x => (_isAdmin || x.Circulacao!.OperadorId == _operadorId || x.Circulacao.Operador!.GrupoId == _operadorId)
                 && (x.Circulacao!.PlanoOperacaoId == null || x.Circulacao.PlanoOperacao!.Estado == EstadoPlano.EmVigor));
         });
 
         b.Entity<PercursoParagem>(e =>
         {
-            e.HasKey(x => new { x.CirculacaoId, x.Sequencia });
-            e.HasOne(x => x.Circulacao).WithMany(c => c.Percurso).HasForeignKey(x => x.CirculacaoId).OnDelete(DeleteBehavior.Cascade);
+            e.HasKey(x => new { x.HorarioId, x.Sequencia });
+            e.HasOne(x => x.Horario).WithMany(h => h.Percurso).HasForeignKey(x => x.HorarioId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne(x => x.Paragem).WithMany().HasForeignKey(x => x.ParagemId).OnDelete(DeleteBehavior.Restrict);
-            e.HasQueryFilter(x => (_isAdmin || x.Circulacao!.OperadorId == _operadorId || x.Circulacao.Operador!.GrupoId == _operadorId)
-                && (x.Circulacao!.PlanoOperacaoId == null || x.Circulacao.PlanoOperacao!.Estado == EstadoPlano.EmVigor));
+            e.HasQueryFilter(x => (_isAdmin || x.Horario!.Circulacao!.OperadorId == _operadorId || x.Horario.Circulacao.Operador!.GrupoId == _operadorId)
+                && (x.Horario!.Circulacao!.PlanoOperacaoId == null || x.Horario.Circulacao.PlanoOperacao!.Estado == EstadoPlano.EmVigor));
         });
 
-        b.Entity<CirculacaoHorarioTic>(e =>
+        b.Entity<FeriadoTipo>(e =>
         {
-            e.ToTable("circulacao_horarios_tic", t => t.HasCheckConstraint("ck_circulacao_horarios_tic_periodo", "data_fim >= data_inicio"));
-            e.HasIndex(x => new { x.CirculacaoId, x.DataInicio });
-            e.Property(x => x.Origem).HasConversion<string>().HasMaxLength(10);
-            e.HasOne(x => x.Circulacao).WithMany(c => c.HorariosTic).HasForeignKey(x => x.CirculacaoId).OnDelete(DeleteBehavior.Cascade);
-            e.HasQueryFilter(x => (_isAdmin || x.Circulacao!.OperadorId == _operadorId || x.Circulacao.Operador!.GrupoId == _operadorId)
-                && (x.Circulacao!.PlanoOperacaoId == null || x.Circulacao.PlanoOperacao!.Estado == EstadoPlano.EmVigor));
+            e.ToTable("feriado_tipos");
+            e.Property(x => x.Tipo).HasConversion<string>().HasMaxLength(20);
+            e.HasData(FeriadosRegras.Todas.Select(r => new FeriadoTipo { Id = r.Id, Descricao = r.Descricao, Tipo = r.Tipo, Municipio = r.Municipio, Dico = r.Dico }));
+        });
+
+        b.Entity<Feriado>(e =>
+        {
+            e.ToTable("feriados");
+            e.HasIndex(x => new { x.Data, x.FeriadoTipoId }).IsUnique();
+            e.HasOne(x => x.FeriadoTipo).WithMany().HasForeignKey(x => x.FeriadoTipoId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        b.Entity<Calendario>(e =>
+        {
+            e.ToTable("calendarios", t => t.HasCheckConstraint("ck_calendarios_periodo", "data_fim >= data_inicio"));
+            e.Property(x => x.Recorrencia).HasConversion<string>().HasMaxLength(20);
+            e.HasOne(x => x.Operador).WithMany().HasForeignKey(x => x.OperadorId).OnDelete(DeleteBehavior.SetNull);
+        });
+
+        b.Entity<CalendarioFeriado>(e =>
+        {
+            e.ToTable("calendario_feriados");
+            e.HasKey(x => new { x.CalendarioId, x.FeriadoTipoId });
+            e.HasOne(x => x.Calendario).WithMany(c => c.Feriados).HasForeignKey(x => x.CalendarioId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.FeriadoTipo).WithMany().HasForeignKey(x => x.FeriadoTipoId).OnDelete(DeleteBehavior.Restrict);
+            e.HasQueryFilter(x => _isAdmin || (_operadorId != null && (x.Calendario!.OperadorId == _operadorId || x.Calendario.Operador!.GrupoId == _operadorId)));
+        });
+
+        b.Entity<CalendarioExcecao>(e =>
+        {
+            e.ToTable("calendario_excecoes");
+            e.HasKey(x => new { x.CalendarioId, x.Data });
+            e.HasOne(x => x.Calendario).WithMany(c => c.Excecoes).HasForeignKey(x => x.CalendarioId).OnDelete(DeleteBehavior.Cascade);
+            e.HasQueryFilter(x => _isAdmin || (_operadorId != null && (x.Calendario!.OperadorId == _operadorId || x.Calendario.Operador!.GrupoId == _operadorId)));
+        });
+
+        b.Entity<CalendarioHorario>(e =>
+        {
+            e.ToTable("calendario_horarios", t => t.HasCheckConstraint("ck_calendario_horarios_periodo", "ate >= de"));
+            e.HasIndex(x => new { x.CalendarioId, x.HorarioId });
+            e.HasOne(x => x.Calendario).WithMany(c => c.Horarios).HasForeignKey(x => x.CalendarioId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.Horario).WithMany().HasForeignKey(x => x.HorarioId).OnDelete(DeleteBehavior.Cascade);
+            // Como as circulações: as de planos substituídos ou no lixo não contam.
+            e.HasQueryFilter(x => (_isAdmin || (_operadorId != null && (x.Calendario!.OperadorId == _operadorId || x.Calendario.Operador!.GrupoId == _operadorId)))
+                && (x.Horario!.Circulacao!.PlanoOperacaoId == null || x.Horario.Circulacao.PlanoOperacao!.Estado == EstadoPlano.EmVigor));
         });
 
         b.Entity<GtfsFeed>(e =>
@@ -187,6 +255,7 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
             e.HasOne(x => x.Circulacao).WithMany().HasForeignKey(x => x.CirculacaoId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne(x => x.Origem).WithMany().HasForeignKey(x => x.OrigemId).OnDelete(DeleteBehavior.SetNull);
             e.HasOne(x => x.Destino).WithMany().HasForeignKey(x => x.DestinoId).OnDelete(DeleteBehavior.SetNull);
+            e.HasOne(x => x.Horario).WithMany().HasForeignKey(x => x.HorarioId).OnDelete(DeleteBehavior.SetNull);
             e.HasOne(x => x.PedidoPor).WithMany().HasForeignKey(x => x.PedidoPorId).OnDelete(DeleteBehavior.Restrict);
             e.HasQueryFilter(x => _isAdmin || x.OperadorId == _operadorId || x.Operador!.GrupoId == _operadorId);
         });
@@ -244,6 +313,7 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
         // planos usa IgnoreQueryFilters.
         b.Entity<Circulacao>().HasQueryFilter(x => (_isAdmin || x.OperadorId == _operadorId || x.Operador!.GrupoId == _operadorId)
             && (x.PlanoOperacaoId == null || x.PlanoOperacao!.Estado == EstadoPlano.EmVigor));
+        b.Entity<Calendario>().HasQueryFilter(x => _isAdmin || (_operadorId != null && (x.OperadorId == _operadorId || x.Operador!.GrupoId == _operadorId)));
         b.Entity<GtfsFeed>().HasQueryFilter(x => _isAdmin || x.OperadorId == _operadorId || x.Operador!.GrupoId == _operadorId);
         // Paragens: as usadas nas circulações do operador (origem, destino ou percurso).
         b.Entity<Paragem>().HasQueryFilter(x => _isAdmin

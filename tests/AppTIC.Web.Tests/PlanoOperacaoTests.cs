@@ -50,18 +50,17 @@ public class PlanoOperacaoTests
         var c = new Circulacao
         {
             Id = 5, OwnerId = "a", OperadorId = 1, ViagemId = "V1", IdTic = "1001",
-            Dias = [new() { Data = new(2026, 12, 31) }, new() { Data = new(2027, 1, 1) }, new() { Data = new(2027, 1, 2) }],
-            Percurso = [new() { Sequencia = 1, ParagemId = 3 }],
-            HorariosTic = [new() { DataInicio = new(2026, 12, 1), DataFim = new(2027, 1, 31), Partida = new(10, 0) },
-                new() { DataInicio = new(2026, 1, 1), DataFim = new(2026, 11, 30), Partida = new(9, 0) }]
+            Dias = [new() { Data = new(2026, 12, 31), HorarioId = 1 }, new() { Data = new(2027, 1, 1), HorarioId = 2 }, new() { Data = new(2027, 1, 2), HorarioId = 2 }],
+            Horarios = [new() { Id = 1, Codigo = "H1", Partida = new(9, 0) },
+                new() { Id = 2, Codigo = "H2", Partida = new(10, 0), TripId = "T2", Percurso = [new() { Sequencia = 1, ParagemId = 3 }] }]
         };
-        var copia = GeracaoPlanoService.CopiaParaOAno(c, 2027, 8, new DateOnly(2026, 12, 31));
+        var copia = GeracaoPlanoService.CopiaParaOAno(c, 2027, 8);
         Assert.Equal((0, 8, "V1", "1001"), (copia.Id, copia.PlanoOperacaoId, copia.ViagemId, copia.IdTic));
         Assert.Equal([new DateOnly(2027, 1, 1), new DateOnly(2027, 1, 2)], copia.Dias.Select(d => d.Data));
-        var h = Assert.Single(copia.HorariosTic);
-        Assert.Equal((new DateOnly(2027, 1, 1), new DateOnly(2027, 1, 31)), (h.DataInicio, h.DataFim));
-        Assert.Equal(new TimeOnly(10, 0), copia.Partida);
-        Assert.Equal(3, Assert.Single(copia.Percurso).ParagemId);
+        var h = Assert.Single(copia.Horarios);
+        Assert.Equal((0, "H2", new TimeOnly(10, 0), "T2"), (h.Id, h.Codigo, h.Partida!.Value, h.TripId));
+        Assert.Equal(3, Assert.Single(h.Percurso).ParagemId);
+        Assert.All(copia.Dias, d => Assert.Same(h, d.Horario));
         Assert.Equal(3, c.Dias.Count);
     }
 

@@ -1,0 +1,100 @@
+@{
+    ViewData["Title"] = "Feriados";
+    var ano = (int)ViewBag.Ano;
+    var tipos = (List<FeriadoTipo>)ViewBag.Tipos;
+    // Os utilizadores dos operadores só consultam.
+    var podeEditar = User.IsInRole(Roles.Admin);
+}
+<div class="page-header">
+    <h1>Feriados</h1>
+    <div class="d-flex flex-wrap gap-2 align-items-center">
+        <select class="form-select w-auto" id="ano" aria-label="Ano">
+            @foreach (var a in (List<int>)ViewBag.Anos) { <option value="@a" selected="@(a == ano)">@a</option> }
+        </select>
+        <select class="form-select w-auto" id="filtro" aria-label="Tipo de feriado">
+            <option value="">Todos</option><option value="nacional">Nacionais</option><option value="municipal">Municipais</option>
+        </select>
+        @if (podeEditar)
+        {
+        <button type="button" class="btn btn-outline-primary" id="abrirImportar"><i class="bi bi-download"></i> Importar ano…</button>
+        <button type="button" class="btn btn-primary" id="novo"><i class="bi bi-plus-lg"></i> Novo feriado</button>
+        }
+    </div>
+</div>
+<p class="small text-muted">Feriados nacionais e dos 17 municípios da Área Metropolitana do Porto. Os calendários das <a asp-controller="Circulacoes" asp-action="Index">circulações</a> usam-nos para saber em que dias se realizam.</p>
+<div class="alert alert-warning d-none" id="aviso"></div>
+
+@if (podeEditar)
+{
+<div class="card border-warning mb-3 d-none" id="painelCalendarios">
+    <div class="card-header">Calendários abrangidos pelos feriados alterados</div>
+    <div class="card-body">
+        <p class="small text-muted">Escolha os que quer recalcular. Os dias alterados à mão nas circulações, fora do calendário, são substituídos; as exceções do calendário mantêm-se.</p>
+        <div id="listaCalendarios"></div>
+    </div>
+    <div class="card-footer d-flex gap-2">
+        <button type="button" class="btn btn-sm btn-primary" id="recalcular">Recalcular</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" id="fecharCalendarios">Fechar</button>
+    </div>
+</div>
+}
+
+<div class="card">
+    <div class="table-responsive">
+        <table class="table table-sm table-hover align-middle small mb-0">
+            <thead><tr><th>Data</th><th>Dia</th><th>Descrição</th><th>Tipo</th><th>Município</th><th></th></tr></thead>
+            <tbody id="feriados"></tbody>
+        </table>
+    </div>
+</div>
+
+@if (podeEditar)
+{
+<div class="modal fade" id="modalFeriado" tabindex="-1" aria-labelledby="tituloFeriado" aria-hidden="true">
+    <div class="modal-dialog"><form class="modal-content" id="formFeriado">
+        <div class="modal-header"><h2 class="modal-title fs-5" id="tituloFeriado"></h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div>
+        <div class="modal-body">
+            <div class="alert alert-danger py-2 d-none" id="erroFeriado"></div>
+            <div class="mb-3">
+                <label class="form-label" for="tipo">Feriado</label>
+                <select class="form-select" id="tipo" required>
+                    <option value="">Escolha…</option>
+                    <optgroup label="Nacionais">@foreach (var t in tipos.Where(t => t.Tipo != TipoFeriado.Municipal)) { <option value="@t.Id">@t.Nome</option> }</optgroup>
+                    <optgroup label="Municipais (AMP)">@foreach (var t in tipos.Where(t => t.Tipo == TipoFeriado.Municipal)) { <option value="@t.Id">@t.Nome</option> }</optgroup>
+                </select>
+            </div>
+            <div class="mb-3"><label class="form-label" for="data">Data</label><input type="date" class="form-control" id="data" min="2016-01-01" max="2100-12-31" required /></div>
+            <div><label class="form-label" for="descricao">Descrição</label><input class="form-control" id="descricao" maxlength="150" placeholder="por omissão, a do feriado" /></div>
+        </div>
+        <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button><button type="submit" class="btn btn-primary">Guardar</button></div>
+    </form></div>
+</div>
+
+<div class="modal fade" id="modalImportar" tabindex="-1" aria-labelledby="tituloImportar" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content">
+        <div class="modal-header"><h2 class="modal-title fs-5" id="tituloImportar">Importar feriados</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div>
+        <div class="modal-body">
+            <div class="d-flex flex-wrap align-items-end gap-3 mb-2">
+                <div><label class="form-label mb-0" for="anoImportar">Ano</label><input type="number" class="form-control" style="width: 100px" id="anoImportar" min="2016" max="2100" /></div>
+                <div class="form-check mb-2"><input type="checkbox" class="form-check-input" id="nacionais" checked /><label class="form-check-label" for="nacionais">Nacionais (calculados)</label></div>
+                <div><label class="form-label mb-0" for="fonte">Municipais</label>
+                    <select class="form-select" id="fonte">
+                        <option value="Calculo">Calculados</option><option value="OpenHolidays">OpenHolidays</option><option value="Sapo">SAPO</option><option value="Nenhuma">Não importar</option>
+                    </select></div>
+                <button type="button" class="btn btn-outline-primary" id="prever">Pré-visualizar</button>
+            </div>
+            <div class="alert alert-danger py-2 d-none" id="erroImportar"></div>
+            <table class="table table-sm align-middle small mb-0">
+                <thead><tr><th><input type="checkbox" class="form-check-input" id="todas" aria-label="Escolher todos" /></th><th>Data</th><th>Descrição</th><th>Município</th><th>Origem</th><th>Estado</th></tr></thead>
+                <tbody id="propostas"></tbody>
+            </table>
+        </div>
+        <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Fechar</button><button type="button" class="btn btn-primary" id="importar" disabled>Importar escolhidos</button></div>
+    </div></div>
+</div>
+}
+
+@section Scripts {
+    <script src="~/js/feriados.js" asp-append-version="true"></script>
+    <script>appTic.feriados('@Url.Action("Index")', @Json.Serialize(podeEditar));</script>
+}

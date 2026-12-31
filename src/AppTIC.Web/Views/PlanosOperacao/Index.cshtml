@@ -26,7 +26,8 @@
     <strong>Gerar plano</strong> cria o plano de um ano a partir das circulações já registadas com dias nesse ano.
     <strong>Substituir</strong> cria o plano com o número seguinte e o anterior fica "Substituído". O <strong>plano geral</strong> de um ano é a
     soma dos planos em vigor. O calendário vai de 1 de janeiro a 31 de dezembro, contado pelo dia de chegada ao TIC.
-    Apagar um plano envia-o para o <strong>caixote de lixo</strong>, de onde pode ser restaurado ou apagado definitivamente.
+    Ao <strong>apagar</strong>, escolha o plano completo ou só os horários, percursos ou calendários (para os importar de novo de um Excel corrigido).
+    Vai tudo para o <strong>caixote de lixo</strong>, de onde pode ser restaurado ou apagado definitivamente.
 </p>
 @if (semPlano > 0)
 {
@@ -84,10 +85,7 @@
                             {
                                 <a class="btn btn-sm btn-outline-secondary" asp-controller="Circulacoes" asp-action="Index" asp-route-planoId="@p.Id" title="Circulações"><i class="bi bi-bus-front"></i></a>
                             }
-                            <button type="button" class="btn btn-sm btn-outline-danger" title="Apagar (enviar para o caixote de lixo)"
-                                    onclick="appTic.postConfirm('@Url.Action("Apagar", new { id = p.Id })', 'Apagar o plano @p.Codigo? Vai para o caixote de lixo: as @r.Circulacoes circulação(ões) deixam de estar visíveis, mas pode restaurá-lo.')">
-                                <i class="bi bi-trash"></i>
-                            </button>
+                            <a class="btn btn-sm btn-outline-danger" asp-action="Apagar" asp-route-id="@p.Id" title="Apagar o plano ou só algumas partes"><i class="bi bi-trash"></i></a>
                         </td>
                     </tr>
                 }

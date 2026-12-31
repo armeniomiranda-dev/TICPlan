@@ -59,11 +59,12 @@ public class ExportacaoTests
         var moncao = new Paragem { Codigo = "2", Nome = "Monção", OwnerId = "admin" };
         // Entra às 23:46 e sai às 00:00 do dia seguinte; realiza-se de segunda a sexta.
         var dias = Enumerable.Range(0, 14).Select(i => new DateOnly(2026, 11, 16).AddDays(i)).Where(d => d.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday)).ToList();
+        var horario = new Horario { Codigo = "H1", Chegada = new TimeOnly(23, 46), Partida = new TimeOnly(0, 0) };
         db.Circulacoes.Add(new Circulacao
         {
             OwnerId = "admin", Operador = op, ViagemId = "10", IdTic = "8107", DesignacaoLinha = "Monção - Lisboa (Sete Rios)",
             Origem = moncao, Destino = lisboa, Chegada = new TimeOnly(23, 46), Partida = new TimeOnly(0, 0), IdDcp = "2026.10.00",
-            Autorizacao = "AUT 1", Dias = dias.Select(d => new CirculacaoDia { Data = d }).ToList()
+            Autorizacao = "AUT 1", Horarios = [horario], Dias = dias.Select(d => new CirculacaoDia { Data = d, Horario = horario }).ToList()
         });
         await db.SaveChangesAsync();
 

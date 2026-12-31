@@ -16,7 +16,7 @@ namespace AppTIC.Web.Controllers;
 /// O filtro global limita os pedidos aos do operador (ou grupo) do utilizador.
 /// </summary>
 public class PedidosController(ApplicationDbContext db, ICurrentUser currentUser, IActivityLog log, NumeracaoService numeracao,
-    GeracaoPlanoService geracao, EncaixeService encaixe) : Controller
+    GeracaoPlanoService geracao, EncaixeService encaixe, PedidoDiasService pedidoDias) : Controller
 {
     /// <summary>
     /// Verificação de encaixe de um pedido pendente (Admin): cabe no planeamento otimizado, no esquema de zonamento escolhido
@@ -58,12 +58,15 @@ public class PedidosController(ApplicationDbContext db, ICurrentUser currentUser
         {
             // Pedidos pendentes com horas (nova circulação e alteração), para a análise de encaixe.
             ViewBag.Pendentes = (await query
-                    .Where(p => p.Estado == EstadoPedido.Pendente && p.Tipo != TipoPedido.Remocao)
+                    .Where(p => p.Estado == EstadoPedido.Pendente && p.Tipo != TipoPedido.Remocao
+                        && (p.Tipo != TipoPedido.AlteracaoDias || p.Dias.Any(d => !d.Retirar)))
                     .OrderBy(p => p.CriadoEm)
                     .Select(p => new
                     {
                         p.Id, p.Tipo, ViagemId = p.Circulacao != null ? p.Circulacao.ViagemId : p.ViagemId,
-                        Operador = p.Operador!.Abreviatura ?? p.Operador.Designacao, p.NovaChegada, p.NovaPartida
+                        Operador = p.Operador!.Abreviatura ?? p.Operador.Designacao,
+                        NovaChegada = p.Tipo == TipoPedido.AlteracaoDias ? p.Horario!.Chegada : p.NovaChegada,
+                        NovaPartida = p.Tipo == TipoPedido.AlteracaoDias ? p.Horario!.Partida : p.NovaPartida
                     }).ToListAsync())
                 .Select(p => new PedidoPendenteRow(p.Id, p.Tipo.DisplayName(), p.ViagemId ?? "–", p.Operador,
                     p.NovaChegada?.ToString("HH:mm") ?? "–", p.NovaPartida?.ToString("HH:mm") ?? "–"))
@@ -80,8 +83,11 @@ public class PedidosController(ApplicationDbContext db, ICurrentUser currentUser
             p.Estado.DisplayName(), p.PedidoPor, p.CriadoEm.ToLocalTime(), p.RespondidoEm?.ToLocalTime())).ToList());
     }
 
-    /// <summary>Formulário de pedido. Alteração e remoção partem de uma circulação; a nova circulação, de um operador.</summary>
-    public async Task<IActionResult> Criar(int? circulacaoId, TipoPedido tipo = TipoPedido.Alteracao)
+    /// <summary>
+    /// Formulário de pedido. A nova circulação parte de um operador; os outros, de uma circulação. No novo horário e na
+    /// alteração de dias escolhe-se também o ano do calendário e o horário.
+    /// </summary>
+    public async Task<IActionResult> Criar(int? circulacaoId, TipoPedido tipo = TipoPedido.Alteracao, int? horarioId = null, int? ano = null)
     {
         PedidoAlteracao model;
         if (tipo == TipoPedido.NovaCirculacao)
@@ -91,6 +97,15 @@ public class PedidosController(ApplicationDbContext db, ICurrentUser currentUser
             {
                 Tipo = tipo, OperadorId = currentUser.OperadorId ?? 0, DataInicio = min, DataFim = max, DiasSemana = "0,1,2,3,4,5,6"
             };
+        }
+        else if (tipo is TipoPedido.NovoHorario or TipoPedido.AlteracaoDias)
+        {
+            var c = await pedidoDias.CirculacaoAsync(circulacaoId);
+            if (c is null) return NotFound();
+            var horario = c.Horarios.FirstOrDefault(h => h.Id == horarioId) ?? c.Horarios.OrderBy(h => h.Chegada == c.Chegada && h.Partida == c.Partida ? 0 : 1).ThenBy(h => h.Id).FirstOrDefault();
+            model = new PedidoAlteracao { Tipo = tipo, CirculacaoId = c.Id, OperadorId = c.OperadorId, HorarioId = horario?.Id };
+            await PrepararDiasAsync(model, c, AnoDoPedido(c, ano));
+            return View(model);
         }
         else
         {
@@ -105,9 +120,11 @@ public class PedidosController(ApplicationDbContext db, ICurrentUser currentUser
     }
 
     [HttpPost, ValidateAntiForgeryToken]
-    public async Task<IActionResult> Criar(PedidoAlteracao model, string? calendario)
+    public async Task<IActionResult> Criar(PedidoAlteracao model, string? calendario, [FromForm(Name = "ano")] int? anoPedido = null)
     {
         ModelState.Remove(nameof(PedidoAlteracao.PedidoPorId));
+        if (!Enum.IsDefined(model.Tipo)) return BadRequest();
+        if (model.Tipo is TipoPedido.NovoHorario or TipoPedido.AlteracaoDias) return await CriarDiasAsync(model, calendario, anoPedido);
         Circulacao? c = null;
         List<DateOnly> diasPedidos = [];
         if (model.Tipo == TipoPedido.NovaCirculacao)
@@ -185,10 +202,101 @@ public class PedidosController(ApplicationDbContext db, ICurrentUser currentUser
         return c is null ? RedirectToAction(nameof(Details), new { id = pedido.Id }) : RedirectToAction("Details", "Circulacoes", new { id = c.Id });
     }
 
+    // ---- Novo horário e alteração de dias ----
+
+    /// <summary>Anos que se podem pedir: o de amanhã e o seguinte. Por omissão, o do plano da circulação, se ainda não passou.</summary>
+    private static int AnoDoPedido(Circulacao c, int? ano)
+    {
+        var primeiro = Hoje.AddDays(1).Year;
+        var pedido = ano ?? c.PlanoOperacao?.Ano ?? primeiro;
+        return pedido >= primeiro && pedido <= primeiro + 1 ? pedido : primeiro;
+    }
+
+    private static (DateOnly Min, DateOnly Max) PeriodoDoPedido(int ano)
+    {
+        var (amanha, jan1) = (Hoje.AddDays(1), PlanoOperacao.InicioAno(ano));
+        return (amanha > jan1 ? amanha : jan1, PlanoOperacao.FimAno(ano));
+    }
+
+    private async Task<IActionResult> CriarDiasAsync(PedidoAlteracao model, string? calendario, int? anoPedido)
+    {
+        var c = await pedidoDias.CirculacaoAsync(model.CirculacaoId);
+        if (c is null) return NotFound();
+        var ano = AnoDoPedido(c, anoPedido);
+        var (min, max) = PeriodoDoPedido(ano);
+        var novo = model.Tipo == TipoPedido.NovoHorario;
+        var horario = c.Horarios.FirstOrDefault(h => h.Id == model.HorarioId);
+        if (horario is null && (!novo || c.Horarios.Count > 0)) ModelState.AddModelError(nameof(PedidoAlteracao.HorarioId), "Escolha o horário.");
+
+        var escolhidos = new List<DateOnly>();
+        var invalidos = 0;
+        foreach (var texto in (calendario ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            if (DateOnly.TryParseExact(texto, "yyyy-MM-dd", out var dia) && dia >= min && dia <= max) escolhidos.Add(dia);
+            else invalidos++;
+        escolhidos = escolhidos.Distinct().Order().ToList();
+        if (invalidos > 0) ModelState.AddModelError("Calendario", $"Escolha dias entre {min:dd/MM/yyyy} e {max:dd/MM/yyyy}.");
+
+        List<PedidoDia> dias;
+        if (novo)
+        {
+            dias = escolhidos.Select(d => new PedidoDia { Data = d }).ToList();
+            if (model.NovaChegada is null && model.NovaPartida is null)
+                ModelState.AddModelError(nameof(PedidoAlteracao.NovaPartida), "Indique a chegada e/ou a partida do TIC.");
+            else if (PedidoDiasService.Existente(c, model.NovaChegada, model.NovaPartida, horario) is { } igual)
+                ModelState.AddModelError(nameof(PedidoAlteracao.NovaPartida), $"Já existe o horário {HorarioRegras.Descrever(igual)}: para lhe juntar dias, faça um pedido de alteração de dias.");
+            if (dias.Count == 0 && invalidos == 0) ModelState.AddModelError("Calendario", "Marque no calendário os dias do novo horário.");
+        }
+        else
+        {
+            dias = horario is null ? [] : PedidoDiasService.Diferenca(await pedidoDias.DiasAsync(c, horario, min, max), escolhidos);
+            if (horario is not null && dias.Count == 0 && invalidos == 0) ModelState.AddModelError("Calendario", "Não alterou nenhum dia.");
+            if (horario is not null && dias.FirstOrDefault(d => !d.Retirar && !horario.Vigente(d.Data)) is { } fora)
+                ModelState.AddModelError("Calendario", $"{fora.Data:dd/MM/yyyy} está fora da vigência do horário {horario.Codigo} ({HorarioRegras.DescreverVigencia(horario.VigenciaInicio, horario.VigenciaFim)}).");
+        }
+        model.OperadorId = c.OperadorId;
+        if (!ModelState.IsValid)
+        {
+            await PrepararDiasAsync(model, c, ano, escolhidos);
+            return View("Criar", model);
+        }
+
+        var pedido = new PedidoAlteracao
+        {
+            Tipo = model.Tipo, OperadorId = c.OperadorId, CirculacaoId = c.Id, Descricao = model.Descricao.Trim(), HorarioId = horario?.Id,
+            HorarioDesignacao = novo && !string.IsNullOrWhiteSpace(model.HorarioDesignacao) ? model.HorarioDesignacao.Trim() : null,
+            NovaChegada = novo ? model.NovaChegada : null, NovaPartida = novo ? model.NovaPartida : null,
+            DataInicio = dias.Min(d => d.Data), DataFim = dias.Max(d => d.Data), Estado = EstadoPedido.Pendente,
+            PedidoPorId = currentUser.UserId!, CriadoEm = DateTime.UtcNow, Dias = dias
+        };
+        db.PedidosAlteracao.Add(pedido);
+        await db.SaveChangesAsync();
+        await log.LogAsync(CategoriaRegisto.Dados, $"Pedido: {pedido.Tipo.DisplayName().ToLowerInvariant()}", $"Circulação {c.ViagemId}: pedido #{pedido.Id}.");
+        TempData["Ok"] = "Pedido enviado. As alterações só valem depois de aceites pela gestão do TIC.";
+        return RedirectToAction(nameof(Details), new { id = pedido.Id });
+    }
+
+    /// <summary>Dados do formulário: horários, ano e calendário. Na alteração de dias, o calendário abre com os dias do horário.</summary>
+    private async Task PrepararDiasAsync(PedidoAlteracao model, Circulacao c, int ano, List<DateOnly>? escolhidos = null)
+    {
+        var (min, max) = PeriodoDoPedido(ano);
+        var horario = model.Tipo == TipoPedido.AlteracaoDias ? c.Horarios.FirstOrDefault(h => h.Id == model.HorarioId) : null;
+        var atuais = await pedidoDias.DiasAsync(c, horario, min, max);
+        ViewBag.Circulacao = c;
+        ViewBag.AnoVigente = ano;
+        ViewBag.Anos = new[] { Hoje.AddDays(1).Year, Hoje.AddDays(1).Year + 1 };
+        ViewBag.Min = min;
+        ViewBag.Max = max;
+        ViewBag.Horarios = c.Horarios.OrderBy(h => h.Id).Select(h => new LookupItem(h.Id.ToString(), HorarioRegras.Descrever(h))).ToList();
+        var doHorario = atuais.Where(a => a.Value.DoHorario).Select(a => a.Key).Order().ToList();
+        ViewBag.DiasAtuais = doHorario.Select(d => d.ToString("yyyy-MM-dd")).ToList();
+        ViewBag.Calendario = (escolhidos ?? doHorario).Select(d => d.ToString("yyyy-MM-dd")).ToList();
+        ViewBag.OutrosHorarios = atuais.Where(a => !a.Value.DoHorario).ToDictionary(a => a.Key.ToString("yyyy-MM-dd"), a => a.Value.Codigo);
+    }
+
     public async Task<IActionResult> Details(int id)
     {
         var p = await db.PedidosAlteracao.Include(x => x.Circulacao).Include(x => x.Operador).ThenInclude(o => o!.Grupo)
-            .Include(x => x.PedidoPor).Include(x => x.Origem).Include(x => x.Destino).Include(x => x.Dias)
+            .Include(x => x.PedidoPor).Include(x => x.Origem).Include(x => x.Destino).Include(x => x.Dias).Include(x => x.Horario)
             .FirstOrDefaultAsync(x => x.Id == id);
         if (p is null) return NotFound();
         if (p.Tipo == TipoPedido.NovaCirculacao && p.Operador is not null && currentUser.IsAdmin)
@@ -200,7 +308,9 @@ public class PedidosController(ApplicationDbContext db, ICurrentUser currentUser
     /// Responde ao pedido. Ao aceitar com <paramref name="aplicar"/>:
     /// alteração → horas no TIC no período (nova versão da declaração);
     /// nova circulação → cria a circulação (ID TIC e nova declaração);
-    /// remoção → deixa de se realizar a partir da data (nova versão da declaração).
+    /// remoção → deixa de se realizar a partir da data (nova versão da declaração);
+    /// novo horário → cria o horário e marca os dias (nova versão da declaração);
+    /// alteração de dias → marca e retira os dias.
     /// </summary>
     [HttpPost, ValidateAntiForgeryToken, Authorize(Roles = Roles.Admin)]
     /// <param name="horaChegada">Horário sugerido pela verificação de encaixe, que substitui a chegada pedida ao aplicar.</param>
@@ -220,7 +330,7 @@ public class PedidosController(ApplicationDbContext db, ICurrentUser currentUser
         await using var tx = await db.Database.BeginTransactionAsync();
         string? aplicado = null;
         string? ajuste = null;
-        if (estado == EstadoPedido.Aceite && aplicar && p.Tipo != TipoPedido.Remocao &&
+        if (estado == EstadoPedido.Aceite && aplicar && p.Tipo is not (TipoPedido.Remocao or TipoPedido.AlteracaoDias) &&
             (horaChegada is not null || horaPartida is not null) && (horaChegada != p.NovaChegada || horaPartida != p.NovaPartida))
         {
             // Aceite com o horário sugerido pela verificação de encaixe (só as horas que o pedido tinha).
@@ -237,10 +347,12 @@ public class PedidosController(ApplicationDbContext db, ICurrentUser currentUser
                 {
                     TipoPedido.NovaCirculacao => await CriarCirculacaoAsync(p, viagemId),
                     TipoPedido.Remocao => await RemoverAsync(p),
+                    TipoPedido.NovoHorario => await pedidoDias.AplicarNovoHorarioAsync(p),
+                    TipoPedido.AlteracaoDias => await pedidoDias.AplicarDiasAsync(p),
                     _ => await AlterarHorarioAsync(p)
                 };
             }
-            catch (PedidoInvalidoException ex)
+            catch (Exception ex) when (ex is PedidoInvalidoException or InvalidDataException)
             {
                 TempData["Erro"] = ex.Message;
                 return RedirectToAction(nameof(Details), new { id });
@@ -270,37 +382,26 @@ public class PedidosController(ApplicationDbContext db, ICurrentUser currentUser
 
     private async Task<string> AlterarHorarioAsync(PedidoAlteracao p)
     {
-        var c = await db.Circulacoes.Include(x => x.HorariosTic).FirstOrDefaultAsync(x => x.Id == p.CirculacaoId)
+        var c = await db.Circulacoes.FirstOrDefaultAsync(x => x.Id == p.CirculacaoId)
             ?? throw new PedidoInvalidoException("A circulação já não existe.");
         if (p.DataInicio is not { } inicio || (p.NovaChegada is null && p.NovaPartida is null))
             throw new PedidoInvalidoException("Para aplicar automaticamente, o pedido tem de ter a data de início e a nova chegada e/ou partida. Aceite sem aplicar e altere a circulação à mão.");
         var servico = geracao.MesmoServico(c);
         var ultimo = await db.CirculacaoDias.Where(d => servico.Any(x => x.Id == d.CirculacaoId)).MaxAsync(d => (DateOnly?)d.Data);
         var fim = p.DataFim ?? (ultimo is { } u && u >= inicio ? u : inicio.AddYears(1));
-        await geracao.DefinirHorarioAsync(c, inicio, fim, p.NovaChegada, p.NovaPartida, Hoje);
+        await geracao.DefinirHorarioAsync(c, inicio, fim, p.NovaChegada, p.NovaPartida);
         var d = await numeracao.NovaVersaoAsync(c, $"Pedido #{p.Id}: horário de {c.ViagemId} de {inicio:dd/MM/yyyy} a {fim:dd/MM/yyyy}.");
         return $"Horas no TIC alteradas de {inicio:dd/MM/yyyy} a {fim:dd/MM/yyyy}" + (d is null ? "." : $"; declaração {d.Codigo}.");
     }
 
     private async Task<string> RemoverAsync(PedidoAlteracao p)
     {
-        var c = await db.Circulacoes.Include(x => x.HorariosTic).FirstOrDefaultAsync(x => x.Id == p.CirculacaoId)
+        var c = await db.Circulacoes.FirstOrDefaultAsync(x => x.Id == p.CirculacaoId)
             ?? throw new PedidoInvalidoException("A circulação já não existe.");
         if (p.DataInicio is not { } desde) throw new PedidoInvalidoException("O pedido não indica a data a partir da qual a circulação deixa de se realizar.");
 
-        // Em todos os planos (anos) deste serviço.
-        var servico = await geracao.MesmoServico(c).Include(x => x.HorariosTic).ToListAsync();
-        var ids = servico.Select(x => x.Id).ToList();
-        var dias = await db.CirculacaoDias.Where(d => ids.Contains(d.CirculacaoId) && d.Data >= desde).ExecuteDeleteAsync();
-        foreach (var x in servico)
-        {
-            foreach (var h in x.HorariosTic.Where(h => h.DataFim >= desde).ToList())
-            {
-                if (h.DataInicio >= desde) x.HorariosTic.Remove(h);
-                else h.DataFim = desde.AddDays(-1);
-            }
-            HorariosTic.AtualizarVigente(x, Hoje);
-        }
+        // Em todos os planos (anos) deste serviço; os calendários deixam de a abranger a partir dessa data.
+        var dias = await geracao.TerminarAsync(c, desde);
         var nota = $"Deixa de se realizar a partir de {desde:dd/MM/yyyy} (pedido #{p.Id}).";
         c.Comentarios = string.IsNullOrWhiteSpace(c.Comentarios) ? nota : c.Comentarios + Environment.NewLine + nota;
         var d = await numeracao.NovaVersaoAsync(c, $"Pedido #{p.Id}: {c.ViagemId} deixa de se realizar a partir de {desde:dd/MM/yyyy}.");
@@ -329,12 +430,13 @@ public class PedidosController(ApplicationDbContext db, ICurrentUser currentUser
         var diasCirculacao = p.Dias.Count > 0 ? p.Dias.Select(x => x.Data).Order().ToList()
             : Enumerable.Range(0, fim.DayNumber - inicio.DayNumber + 1).Select(i => inicio.AddDays(i))
                 .Where(d => semana.Count == 0 || semana.Contains((int)d.DayOfWeek)).ToList();
-        HorariosTic.Definir(c, inicio, fim, p.NovaChegada, p.NovaPartida, OrigemHorario.Manual, Hoje);
+        var horario = HorarioRegras.Obter(c, p.NovaChegada, p.NovaPartida, null, [], OrigemHorario.Manual);
+        (c.Chegada, c.Partida) = (p.NovaChegada, p.NovaPartida);
         db.Circulacoes.Add(c);
         var d = await numeracao.AtribuirNovaDeclaracaoAsync(c, operador, $"Nova circulação {codigo} (pedido #{p.Id}).");
         await db.SaveChangesAsync();
         // Os dias determinam o plano de operação (do operador ou do grupo), que é criado se ainda não existir.
-        await geracao.MarcarDiasAsync(c, diasCirculacao);
+        await geracao.MarcarDiasAsync(c, diasCirculacao, horario);
         p.CirculacaoId = c.Id;
         p.ViagemId = codigo;
         return $"Criada a circulação {codigo}" + (c.IdTic is null ? "" : $" (ID TIC {c.IdTic})") + $" na declaração {d.Codigo}, com {diasCirculacao.Count} dia(s).";

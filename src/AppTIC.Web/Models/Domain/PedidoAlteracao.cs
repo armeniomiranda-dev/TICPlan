@@ -13,7 +13,11 @@ public enum TipoPedido
 {
     [Display(Name = "Alteração")] Alteracao = 0,
     [Display(Name = "Nova circulação")] NovaCirculacao = 1,
-    [Display(Name = "Remoção")] Remocao = 2
+    [Display(Name = "Remoção")] Remocao = 2,
+    /// <summary>Novo horário numa circulação existente (horas), com os dias em que passa a valer.</summary>
+    [Display(Name = "Novo horário")] NovoHorario = 3,
+    /// <summary>Dias a acrescentar (ou a passar) a um horário existente e dias a retirar.</summary>
+    [Display(Name = "Alteração de dias")] AlteracaoDias = 4
 }
 
 /// <summary>
@@ -75,6 +79,14 @@ public class PedidoAlteracao
     [StringLength(20), Display(Name = "Dias da semana")]
     public string? DiasSemana { get; set; }
 
+    /// <summary>Alteração de dias: horário dos dias pedidos. Novo horário: horário de onde se copia o percurso.</summary>
+    [Display(Name = "Horário")]
+    public int? HorarioId { get; set; }
+    public Horario? Horario { get; set; }
+
+    [StringLength(100), Display(Name = "Designação do horário")]
+    public string? HorarioDesignacao { get; set; }
+
     public EstadoPedido Estado { get; set; }
 
     public string PedidoPorId { get; set; } = string.Empty;
@@ -91,18 +103,23 @@ public class PedidoAlteracao
     /// <summary>Quando aceite: se foi aplicado automaticamente à circulação.</summary>
     public bool Aplicado { get; set; }
 
-    /// <summary>Nova circulação: calendário completo pedido (dias em que se realiza).</summary>
+    /// <summary>Nova circulação e novo horário: dias em que se realiza. Alteração de dias: dias a marcar e a retirar.</summary>
     public List<PedidoDia> Dias { get; set; } = [];
+
+    public List<DateOnly> DiasAMarcar() => Dias.Where(d => !d.Retirar).Select(d => d.Data).Order().ToList();
+    public List<DateOnly> DiasARetirar() => Dias.Where(d => d.Retirar).Select(d => d.Data).Order().ToList();
 
     public IReadOnlyList<int> DiasSemanaLista() =>
         (DiasSemana ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(d => int.TryParse(d, out var n) ? n : -1).Where(n => n is >= 0 and <= 6).Distinct().Order().ToList();
 }
 
-/// <summary>Dia do calendário pedido para uma nova circulação.</summary>
+/// <summary>Dia do calendário de um pedido.</summary>
 public class PedidoDia
 {
     public int PedidoId { get; set; }
     public PedidoAlteracao? Pedido { get; set; }
     public DateOnly Data { get; set; }
+    /// <summary>Alteração de dias: a circulação deixa de se realizar neste dia.</summary>
+    public bool Retirar { get; set; }
 }

@@ -1,15 +1,137 @@
 using AppTIC.Web.Services;
 using AppTIC.Web.Data;
 using AppTIC.Web.Infrastructure;
+using AppTIC.Web.Models.Domain;
+using AppTIC.Web.Models.ViewModels;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
 namespace AppTIC.Web.Controllers;
 
-/// <summary>Vista geral (FullCalendar) das chegadas e partidas na paragem do TIC.</summary>
-public class CalendarioController(ApplicationDbContext db) : Controller
+/// <summary>
+/// Calendários das circulações (como as Frequências do CIMLT DARP), geridos no calendário anual do detalhe da circulação, e
+/// vista geral (FullCalendar) das chegadas e partidas na paragem do TIC. Só o Admin gere calendários: os operadores pedem a alteração de dias.
+/// </summary>
+public class CalendarioController(ApplicationDbContext db, CalendarioService calendarios,
+    GeracaoPlanoService geracao, IActivityLog log) : Controller
 {
-    public async Task<IActionResult> Index()
+    public IActionResult Index() => RedirectToAction(nameof(Vista));
+
+    /// <summary>
+    /// Editor de um calendário (id) ou de um novo para um horário (horarioId), para abrir no detalhe da circulação.
+    /// </summary>
+    [HttpGet, Authorize(Roles = Roles.Admin)]
+    public async Task<IActionResult> Editor(int circulacaoId, int? id = null, int? horarioId = null)
+    {
+        var circulacao = await db.Circulacoes.FindAsync(circulacaoId);
+        if (circulacao is null) return NotFound();
+        Calendario model;
+        if (id is { } calendarioId)
+        {
+            if (await calendarios.ObterAsync(calendarioId) is not { } c) return NotFound("O calendário já não existe.");
+            model = c;
+        }
+        else
+        {
+            var h = await db.Horarios.Include(x => x.Circulacao).FirstOrDefaultAsync(x => x.Id == horarioId && x.CirculacaoId == circulacaoId);
+            if (h is null) return NotFound("O horário já não existe.");
+            model = await NovoAsync(h);
+        }
+        await PrepararEditorAsync(circulacao);
+        return PartialView("_Editor", model);
+    }
+
+    private async Task<Calendario> NovoAsync(Horario h)
+    {
+        var hoje = DateOnly.FromDateTime(DateTime.Today);
+        var ano = hoje.Month == 12 ? hoje.Year + 1 : hoje.Year;
+        var model = new Calendario
+        {
+            DataInicio = new DateOnly(ano, 1, 1), DataFim = new DateOnly(ano, 12, 31), DiasSemana = [1, 2, 3, 4, 5],
+            Descricao = $"{h.Circulacao!.LinhaId} {h.Circulacao.ViagemId} {h.Designacao ?? h.Codigo}".Trim(),
+            Horarios = [new CalendarioHorario { HorarioId = h.Id }]
+        };
+        // Parte dos dias que o horário já tem: o período e os dias da semana.
+        var dias = await db.CirculacaoDias.Where(d => d.HorarioId == h.Id).Select(d => d.Data).ToListAsync();
+        if (dias.Count > 0 && dias.Max().DayNumber - dias.Min().DayNumber <= 731)
+            (model.DataInicio, model.DataFim, model.DiasSemana) = (dias.Min(), dias.Max(), dias.Select(d => (int)d.DayOfWeek).Distinct().ToList());
+        // O período começa por ser o da vigência do horário, quando está definida.
+        else if (h.VigenciaInicio is { } de && h.VigenciaFim is { } ate && ate.DayNumber - de.DayNumber <= 731) (model.DataInicio, model.DataFim) = (de, ate);
+        // Por omissão não circula nos feriados nacionais; os municipais são dias normais até serem escolhidos.
+        model.Feriados = await db.FeriadoTipos.Where(t => t.Tipo != TipoFeriado.Municipal)
+            .Select(t => new CalendarioFeriado { FeriadoTipoId = t.Id, Circula = false }).ToListAsync();
+        return model;
+    }
+
+    /// <summary>Dias calculados para o que está no formulário, sem gravar.</summary>
+    [HttpPost, ValidateAntiForgeryToken, Authorize(Roles = Roles.Admin)]
+    public async Task<IActionResult> Prever([FromBody] CalendarioRequest? req)
+    {
+        if (req is null) return BadRequest("Pedido inválido: verifique as datas e os valores indicados.");
+        try
+        {
+            var c = new Calendario();
+            CalendarioRegras.Preencher(c, req);
+            var ids = req.Horarios ?? [];
+            var horarios = await db.Horarios.AsNoTracking().Where(h => ids.Contains(h.Id)).ToListAsync();
+            var anos = await db.Feriados.Select(f => f.Data.Year).Distinct().ToListAsync();
+            return Json(new
+            {
+                Dias = (await calendarios.CalcularAsync(c)).Select(d => new { Data = d.Data.ToString("yyyy-MM-dd"), d.Circula, d.Excecao, d.Feriado,
+                    ForaVigencia = horarios.Count > 0 && !horarios.Any(h => h.Vigente(d.Data)) }),
+                AnosSemFeriados = Enumerable.Range(c.DataInicio.Year, c.DataFim.Year - c.DataInicio.Year + 1).Where(a => !anos.Contains(a))
+            });
+        }
+        catch (InvalidDataException ex) { return BadRequest(ex.Message); }
+    }
+
+    [HttpPost, ValidateAntiForgeryToken, Authorize(Roles = Roles.Admin)]
+    public async Task<IActionResult> Guardar([FromBody] CalendarioRequest? req)
+    {
+        if (req is null) return BadRequest("Pedido inválido: verifique as datas e os valores indicados.");
+        try
+        {
+            var (c, dias) = await calendarios.GuardarAsync(req);
+            var horarios = c.Horarios.Select(h => h.HorarioId).Distinct().Count();
+            await log.LogAsync(CategoriaRegisto.Dados, req.Id == 0 ? "Criar calendário" : "Editar calendário",
+                $"Calendário \"{c.Descricao}\" ({c.DataInicio:dd/MM/yyyy} a {c.DataFim:dd/MM/yyyy}): {dias} dia(s) em {horarios} horário(s).");
+            TempData["Ok"] = $"Calendário guardado: {dias} dia(s) em {horarios} horário(s).";
+            return Json(new { c.Id });
+        }
+        catch (InvalidDataException ex) { return BadRequest(ex.Message); }
+    }
+
+    /// <summary>Elimina o calendário; as circulações mantêm os dias que têm.</summary>
+    [HttpPost, ValidateAntiForgeryToken, Authorize(Roles = Roles.Admin)]
+    public async Task<IActionResult> Delete(int id, int circulacaoId)
+    {
+        var c = await db.Calendarios.FindAsync(id);
+        if (c is null) return NotFound();
+        db.Calendarios.Remove(c);
+        await db.SaveChangesAsync();
+        await log.LogAsync(CategoriaRegisto.Dados, "Eliminar calendário", $"Calendário \"{c.Descricao}\".", NivelRegisto.Aviso);
+        TempData["Ok"] = "Calendário eliminado. As circulações mantêm os dias que tinham.";
+        return RedirectToAction("Details", "Circulacoes", new { id = circulacaoId });
+    }
+
+    private async Task PrepararEditorAsync(Circulacao circulacao)
+    {
+        ViewBag.FeriadoTipos = await db.FeriadoTipos.AsNoTracking().OrderBy(t => t.Id).ToListAsync();
+        var servico = await geracao.MesmoServico(circulacao).Select(x => x.Id).ToListAsync();
+        ViewBag.Horarios = (await db.Horarios.AsNoTracking()
+            .OrderBy(h => h.Circulacao!.ViagemId).ThenBy(h => h.Circulacao!.PlanoOperacao!.Ano).ThenBy(h => h.Id).Select(h => new
+        {
+            h.Id, h.CirculacaoId, h.Circulacao!.ViagemId, Operador = h.Circulacao.Operador!.Abreviatura ?? h.Circulacao.Operador.Designacao, h.Circulacao.LinhaId, h.Circulacao.DesignacaoLinha,
+            h.Codigo, h.Designacao, h.Chegada, h.Partida, h.VigenciaInicio, h.VigenciaFim, Ano = h.Circulacao.PlanoOperacao != null ? (int?)h.Circulacao.PlanoOperacao.Ano : null
+        }).ToListAsync()).Select(h => new CalendarioHorarioItem(h.Id, h.ViagemId, h.Operador, $"{h.LinhaId} {h.DesignacaoLinha}".Trim(), $"{h.Codigo} {h.Designacao}".Trim(),
+            $"{h.Chegada?.ToString("HH:mm") ?? "–"} / {h.Partida?.ToString("HH:mm") ?? "–"}", h.Ano, servico.Contains(h.CirculacaoId),
+            h.VigenciaInicio is null && h.VigenciaFim is null ? null : HorarioRegras.DescreverVigencia(h.VigenciaInicio, h.VigenciaFim))).ToList();
+    }
+
+    // ---- Vista de chegadas e partidas ----
+
+    public async Task<IActionResult> Vista()
     {
         var operadores = await Operadores();
         ViewBag.Operadores = operadores.Select(o => new LookupItem(o.Id.ToString(), o.Nome)).ToList();
@@ -38,15 +160,13 @@ public class CalendarioController(ApplicationDbContext db) : Controller
             d.Circulacao.OperadorId,
             Origem = d.Circulacao.Origem!.Nome,
             Destino = d.Circulacao.Destino!.Nome,
-            // Horas do período do histórico que se aplica a este dia; sem período, as da circulação.
-            Periodo = d.Circulacao.HorariosTic.Where(h => h.DataInicio <= d.Data && d.Data <= h.DataFim)
-                .Select(h => new { h.Chegada, h.Partida }).FirstOrDefault(),
-            d.Circulacao.Chegada,
-            d.Circulacao.Partida
+            d.Horario!.Chegada,
+            d.Horario.Partida,
+            d.Horario.Calculada
         }).ToListAsync();
 
         var cores = (await Operadores()).ToDictionary(o => o.Id);
-        var eventos = dias.Select(d => d.Periodo is { } h ? d with { Chegada = h.Chegada, Partida = h.Partida } : d).SelectMany(d =>
+        var eventos = dias.SelectMany(d =>
         {
             var op = cores.GetValueOrDefault(d.OperadorId);
             var lista = new List<object>();
@@ -76,8 +196,9 @@ public class CalendarioController(ApplicationDbContext db) : Controller
                     }
                 });
             }
-            if (d.Chegada is { } c) Evento("C", d.Data, c);
-            if (d.Partida is { } p) Evento("P", d.Chegada is { } c2 && p < c2 ? d.Data.AddDays(1) : d.Data, p);
+            // As horas calculadas (a linha inicia ou termina no TIC) não são chegadas nem partidas.
+            if (d.Calculada != HoraCalculada.Chegada && d.Chegada is { } c) Evento("C", d.Data, c);
+            if (d.Calculada != HoraCalculada.Partida && d.Partida is { } p) Evento("P", d.Calculada != HoraCalculada.Chegada && d.Chegada is { } c2 && p < c2 ? d.Data.AddDays(1) : d.Data, p);
             return lista;
         });
         return Json(eventos);

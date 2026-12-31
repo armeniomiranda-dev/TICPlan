@@ -12,9 +12,6 @@ public class GrupoViewModel
     [StringLength(30), Display(Name = "Abreviatura")]
     public string? Abreviatura { get; set; }
 
-    [StringLength(20), Display(Name = "NIF (opcional)")]
-    public string? Nif { get; set; }
-
     [Range(1, 999, ErrorMessage = "O prefixo tem de estar entre 1 e 999."), Display(Name = "Prefixo do ID TIC")]
     public int? PrefixoIdTic { get; set; }
 
@@ -33,7 +30,7 @@ public record GrupoRow(int Id, string Designacao, string? Abreviatura, string? N
     int NumCirculacoes, int NumUtilizadores, string Cor = "#6c757d");
 
 /// <summary>Operador que pode entrar num grupo; GrupoAtual = outro grupo a que já pertence.</summary>
-public record GrupoMembroOpcao(int Id, string Nome, string? Nif, string? GrupoAtual, int NumCirculacoes);
+public record GrupoMembroOpcao(int Id, string Nome, string? GrupoAtual, int NumCirculacoes);
 
 /// <summary>Item de lista com grupos e operadores juntos (agrupados por Tipo na dropdown).</summary>
 public record OperadorOuGrupoItem(string Value, string Text, string Tipo);

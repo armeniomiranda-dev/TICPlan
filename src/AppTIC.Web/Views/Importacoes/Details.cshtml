@@ -6,6 +6,7 @@
     var pendente = imp.Estado == ImportacaoEstado.Pendente;
     var pv = Model.Preview;
     var cmp = Model.Comparacao;
+    var destino = Model.Destino;
     var eliminar = $"Eliminar a importação #{imp.Id} e as {Model.NumCirculacoes} circulação(ões) que lhe pertencem (com calendário, percurso e pedidos de alteração)? As paragens e os operadores mantêm-se.";
     string Classe(string estado) => estado switch
     {
@@ -102,9 +103,43 @@
     <div class="alert alert-danger">@Model.Erro</div>
 }
 
+@if (destino is not null)
+{
+    var servico = new Dictionary<string, string> { ["id"] = imp.Id.ToString(), ["escolher"] = "true", ["feedId"] = Model.FeedId?.ToString() ?? "" };
+    <form method="get" asp-action="Details" asp-route-id="@imp.Id">
+        @if (Model.FeedId is not null) { <input type="hidden" name="feedId" value="@Model.FeedId" /> }
+        <input type="hidden" name="escolher" value="true" />
+        <div class="card mb-3 border-primary-subtle">
+            <div class="card-body small">
+                <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+                    <span class="fw-semibold"><i class="bi bi-ui-checks"></i> O que importar do ficheiro</span>
+                    <a class="btn btn-sm btn-outline-secondary ms-auto" asp-action="Details" asp-route-id="@imp.Id" asp-route-feedId="@Model.FeedId">Tudo</a>
+                    <a class="btn btn-sm btn-outline-secondary"
+                       href="@Url.Action("Details", servico)&amp;partes=@PartesPlano.Horarios&amp;partes=@PartesPlano.Percursos&amp;partes=@PartesPlano.Calendarios">Só horários, percursos e calendários</a>
+                </div>
+                <partial name="_PartesExcel" model="Model.Partes" view-data='new ViewDataDictionary(ViewData) { ["Atualizar"] = true }' />
+            </div>
+        </div>
+        @if (Model.Partes is not (PartesPlano.Paragens or PartesPlano.Nenhuma))
+        {
+            <partial name="_DestinoPlano" model="destino" />
+        }
+    </form>
+}
+
 @if (pv is not null)
 {
+    var completa = pv.Partes == PartesPlano.Todas;
     <h2 class="h5">@(pendente ? "O que vai ser importado" : "Voltar a importar o ficheiro")</h2>
+    @if (!completa)
+    {
+        <p class="text-muted small">
+            Importa só <strong>@pv.Partes.Descrever()</strong>; o resto fica como está. Nas circulações já existentes, as alterações aplicam-se ao intervalo do calendário da folha
+            (@pv.Inicio?.ToString("dd/MM/yyyy") – @pv.Fim?.ToString("dd/MM/yyyy")) e os dias com horas editadas à mão mantêm-nas.
+        </p>
+    }
+    else
+    {
     <p class="text-muted small">
         Cria os <strong>operadores</strong> em falta (NIF; os existentes não são alterados), cria ou atualiza as <strong>paragens</strong>
         (código = <code>paragem_id</code>) e as <strong>circulações</strong> (ID de viagem = <code>viagem_id</code>) com todos os campos da folha,
@@ -116,6 +151,23 @@
         }
         e os períodos de horas no TIC editados à mão mantêm-se.
     </p>
+    }
+    @if (pv.Terminam + pv.Iniciam > 0 && (completa || pv.Partes.HasFlag(PartesPlano.Horarios) || pv.Novas > 0))
+    {
+        <div class="alert alert-info small">
+            <i class="bi bi-clock"></i> As horas em falta são preenchidas com <strong>@pv.TempoEmbarque min</strong> de embarque/desembarque:
+            @pv.Terminam.ToString("N0") linha(s) terminam no TIC (partida = chegada + @pv.TempoEmbarque min) e
+            @pv.Iniciam.ToString("N0") iniciam (chegada = partida − @pv.TempoEmbarque min).
+            <a class="alert-link" asp-controller="CaisTerminal" asp-action="Index" asp-fragment="tempo-embarque">Alterar o tempo</a>
+        </div>
+    }
+    @if (pv.SemCirculacao > 0)
+    {
+        <div class="alert alert-warning small">
+            <strong>@pv.SemCirculacao.ToString("N0")</strong> circulação(ões) da folha não existem nos planos em vigor e não são importadas.
+            Para as criar, escolha também "@PartesPlano.Circulacoes.DisplayName()".
+        </div>
+    }
 
     <div class="row g-3 mb-3 small">
         <div class="col-md-3"><div class="card h-100"><div class="card-body">
@@ -172,14 +224,10 @@
         </div>
     }
 
-    var destino = Model.Destino!;
-    <form method="get" asp-action="Details" asp-route-id="@imp.Id">
-        @if (Model.FeedId is not null) { <input type="hidden" name="feedId" value="@Model.FeedId" /> }
-        <partial name="_DestinoPlano" model="destino" />
-    </form>
     <form method="post" asp-action="Aplicar" asp-route-id="@imp.Id" class="card mb-4"
-          onsubmit="@(destino.Confirmacao is { } conf ? $"if (!confirm('{conf}')) return false; " : "")this.querySelector('button[type=submit]').disabled = true">
+          data-confirmar="@destino!.Confirmacao" data-desativar="true">
         <partial name="_DestinoPlanoHidden" model="destino" />
+        @foreach (var parte in pv.Partes.Separar()) { <input type="hidden" name="partes" value="@parte" /> }
         <table class="table table-sm table-hover mb-0 small align-middle">
             <thead>
                 <tr>
@@ -202,9 +250,9 @@
             </tbody>
         </table>
         <div class="card-footer d-flex flex-wrap align-items-center gap-3">
-            <button type="submit" class="btn btn-primary" @(pv.Novas + pv.Atualizar == 0 || false ? "disabled" : "")>
+            <button type="submit" class="btn btn-primary" @(pv.Novas + pv.Atualizar + pv.ParagensNovas + pv.ParagensAtualizar == 0 ? "disabled" : "")>
                 <i class="bi bi-box-arrow-in-down"></i> @(imp.AplicadaEm is null ? "Aplicar importação" : pendente ? "Aplicar o ficheiro novo" : "Voltar a importar")
-                (@destino.Resumo)
+                (@(completa ? "" : $"só {pv.Partes.Descrever()}; ")@destino.Resumo)
             </button>
             @if (pv.Ausentes > 0)
             {
@@ -222,6 +270,8 @@
     <h2 class="h5"><i class="bi bi-arrow-left-right"></i> Comparação com o GTFS</h2>
     <form method="get" asp-action="Details" asp-route-id="@imp.Id" class="row g-2 align-items-end small mb-2">
         <partial name="_DestinoPlanoHidden" model="destino" />
+        <input type="hidden" name="escolher" value="true" />
+        @foreach (var parte in pv.Partes.Separar()) { <input type="hidden" name="partes" value="@parte" /> }
         <div class="col-md-6">
             <label class="form-label" for="feedId">Feed GTFS (filtrado TIC) a comparar</label>
             <select class="form-select form-select-sm" id="feedId" name="feedId" onchange="this.form.submit()">

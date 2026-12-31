@@ -55,6 +55,13 @@ public class Operador : OwnedEntity
     [StringLength(9), Display(Name = "Cor")]
     public string? Cor { get; set; }
 
+    /// <summary>
+    /// Sem efeito: os utilizadores dos operadores já não gravam calendários nem dias, fazem sempre um pedido ao Admin.
+    /// A coluna mantém-se só para não perder o valor gravado.
+    /// </summary>
+    [Display(Name = "Carrega a operação manualmente")]
+    public bool CargaManual { get; set; }
+
     public List<Circulacao> Circulacoes { get; set; } = [];
     public List<GtfsFeed> GtfsFeeds { get; set; } = [];
 

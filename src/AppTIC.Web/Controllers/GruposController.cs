@@ -15,7 +15,7 @@ namespace AppTIC.Web.Controllers;
 /// e nos operadores do grupo vale o prefixo do ID TIC do grupo.
 /// </summary>
 [Authorize(Roles = Roles.Admin)]
-public class GruposController(ApplicationDbContext db, ICurrentUser currentUser, IActivityLog log) : Controller
+public class GruposController(ApplicationDbContext db, IActivityLog log) : Controller
 {
     public async Task<IActionResult> Index()
     {
@@ -47,7 +47,7 @@ public class GruposController(ApplicationDbContext db, ICurrentUser currentUser,
         await LoadOperadores(id);
         return View("Form", new GrupoViewModel
         {
-            Id = g.Id, Designacao = g.Designacao, Abreviatura = g.Abreviatura, Nif = g.Nif, PrefixoIdTic = g.PrefixoIdTic,
+            Id = g.Id, Designacao = g.Designacao, Abreviatura = g.Abreviatura, PrefixoIdTic = g.PrefixoIdTic,
             Comentarios = g.Comentarios, Cor = g.Cor, Membros = g.Membros.Select(m => m.Id).ToList()
         });
     }
@@ -75,10 +75,6 @@ public class GruposController(ApplicationDbContext db, ICurrentUser currentUser,
     {
         var g = model.Id == 0 ? new Operador { EGrupo = true } : await db.Operadores.Include(o => o.Membros).FirstOrDefaultAsync(o => o.Id == model.Id && o.EGrupo);
         if (g is null) return NotFound();
-        var ownerId = model.Id == 0 ? currentUser.UserId! : g.OwnerId;
-        model.Nif = string.IsNullOrWhiteSpace(model.Nif) ? null : model.Nif.Trim();
-        if (model.Nif is not null && await db.Operadores.AnyAsync(o => o.Id != model.Id && o.OwnerId == ownerId && o.Nif == model.Nif))
-            ModelState.AddModelError(nameof(model.Nif), "Já existe um operador com este NIF.");
         if (model.PrefixoIdTic is { } p && await db.Operadores.AnyAsync(o => o.Id != model.Id && o.PrefixoIdTic == p))
             ModelState.AddModelError(nameof(model.PrefixoIdTic), "Este prefixo já está atribuído a outro operador.");
         var membros = model.Membros.Where(m => m != model.Id).Distinct().ToList();
@@ -92,7 +88,6 @@ public class GruposController(ApplicationDbContext db, ICurrentUser currentUser,
 
         g.Designacao = model.Designacao.Trim();
         g.Abreviatura = string.IsNullOrWhiteSpace(model.Abreviatura) ? null : model.Abreviatura.Trim();
-        g.Nif = model.Nif;
         g.PrefixoIdTic = model.PrefixoIdTic;
         g.Comentarios = model.Comentarios;
         g.Cor = semCor ? null : CoresOperador.Normalizar(model.Cor);
@@ -133,7 +128,7 @@ public class GruposController(ApplicationDbContext db, ICurrentUser currentUser,
         ViewBag.CorEfetiva = CoresOperador.PorOmissao(grupoId);
         // Operadores que podem entrar no grupo (não são grupos), com o grupo atual de cada um.
         ViewBag.Operadores = await db.Operadores.Where(o => !o.EGrupo).OrderBy(o => o.Designacao)
-            .Select(o => new GrupoMembroOpcao(o.Id, o.Abreviatura ?? o.Designacao, o.Nif,
+            .Select(o => new GrupoMembroOpcao(o.Id, o.Abreviatura ?? o.Designacao,
                 o.GrupoId != null && o.GrupoId != grupoId ? o.Grupo!.Abreviatura ?? o.Grupo.Designacao : null, o.Circulacoes.Count))
             .ToListAsync();
     }

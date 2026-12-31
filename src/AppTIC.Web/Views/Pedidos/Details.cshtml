@@ -8,15 +8,19 @@
     var badge = Model.Estado switch { EstadoPedido.Pendente => "text-bg-warning", EstadoPedido.Aceite => "text-bg-success", _ => "text-bg-secondary" };
     var nomesDias = new Dictionary<int, string> { [1] = "Seg", [2] = "Ter", [3] = "Qua", [4] = "Qui", [5] = "Sex", [6] = "Sáb", [0] = "Dom" };
     var semana = Model.DiasSemanaLista();
+    var (marcar, retirar) = (Model.DiasAMarcar(), Model.DiasARetirar());
     var podeAplicar = Model.Tipo switch
     {
         TipoPedido.Alteracao => Model.DataInicio is not null && (Model.NovaChegada is not null || Model.NovaPartida is not null),
+        TipoPedido.AlteracaoDias => Model.Horario is not null,
         _ => true
     };
     var textoAplicar = Model.Tipo switch
     {
         TipoPedido.NovaCirculacao => "Criar a circulação (novo ID TIC e nova declaração DCP)",
         TipoPedido.Remocao => $"Retirar do calendário os dias a partir de {D(Model.DataInicio)} (nova versão da declaração)",
+        TipoPedido.NovoHorario => "Criar o horário e marcar os dias pedidos (nova versão da declaração)",
+        TipoPedido.AlteracaoDias => $"Marcar {marcar.Count} dia(s) e retirar {retirar.Count} dia(s) no calendário da circulação",
         _ => "Aplicar as horas pedidas no período (nova versão da declaração)"
     };
 }
@@ -55,6 +59,19 @@
                         <div id="calendarioPedido" class="mt-1"></div></div>
                 }
                 break;
+            case TipoPedido.NovoHorario:
+                <div class="col-md-4"><span class="text-muted">Chegada / partida no TIC</span><br /><span class="fw-bold">@H(Model.NovaChegada) / @H(Model.NovaPartida)</span> @Model.HorarioDesignacao</div>
+                <div class="col-md-4"><span class="text-muted">Percurso igual ao do horário</span><br />@(Model.Horario is { } de ? HorarioRegras.Descrever(de) : "–")</div>
+                <div class="col-md-4"><span class="text-muted">Período</span><br />@D(Model.DataInicio) a @D(Model.DataFim)</div>
+                <div class="col-12"><span class="text-muted">Dias pedidos</span> <span class="badge text-bg-success">@marcar.Count dia(s)</span>
+                    <div id="calendarioPedido" class="mt-1"></div></div>
+                break;
+            case TipoPedido.AlteracaoDias:
+                <div class="col-md-6"><span class="text-muted">Horário</span><br /><span class="fw-bold">@(Model.Horario is { } dos ? HorarioRegras.Descrever(dos) : "o horário já não existe")</span></div>
+                <div class="col-md-6"><span class="text-muted">Período</span><br />@D(Model.DataInicio) a @D(Model.DataFim)</div>
+                <div class="col-12"><span class="badge text-bg-success">@marcar.Count dia(s) a marcar</span> <span class="badge text-bg-danger">@retirar.Count dia(s) a retirar</span>
+                    <div id="calendarioPedido" class="mt-1"></div></div>
+                break;
             case TipoPedido.Remocao:
                 <div class="col-md-4"><span class="text-muted">Deixa de se realizar a partir de</span><br /><span class="fw-bold">@D(Model.DataInicio)</span></div>
                 <div class="col-md-4"><span class="text-muted">Declaração</span><br />@(c?.IdDcp ?? "–")</div>
@@ -75,9 +92,9 @@
     </div>
 </div>
 
-@if (isAdmin && Model.Estado == EstadoPedido.Pendente && Model.Tipo != TipoPedido.Remocao)
+@if (isAdmin && Model.Estado == EstadoPedido.Pendente && Model.Tipo != TipoPedido.Remocao && (Model.Tipo != TipoPedido.AlteracaoDias || marcar.Count > 0))
 {
-    <partial name="_EncaixePainel" model="@(new EncaixePainel(Model.Id, c?.Categoria))" />
+    <partial name="_EncaixePainel" model="@(new EncaixePainel(Model.Id, c?.Categoria, Model.Tipo == TipoPedido.AlteracaoDias))" />
 }
 
 @if (isAdmin && Model.Estado == EstadoPedido.Pendente)
@@ -91,7 +108,7 @@
             </div>
             @if (!podeAplicar)
             {
-                <p class="small text-muted">O pedido não tem data de início e horas: aceite e faça a alteração na <a asp-controller="Circulacoes" asp-action="Details" asp-route-id="@c?.Id">circulação</a>.</p>
+                <p class="small text-muted">@(Model.Tipo == TipoPedido.AlteracaoDias ? "O horário do pedido já não existe" : "O pedido não tem data de início e horas"): aceite e faça a alteração na <a asp-controller="Circulacoes" asp-action="Details" asp-route-id="@c?.Id">circulação</a>.</p>
             }
             @if (Model.Tipo == TipoPedido.NovaCirculacao)
             {
@@ -129,7 +146,8 @@
         <script>
             appTic.calendarioAno(document.getElementById("calendarioPedido"), {
                 ano: @Model.Dias.Min(d => d.Data).Year, readOnly: true,
-                dias: @Json.Serialize(Model.Dias.OrderBy(d => d.Data).Select(d => d.Data.ToString("yyyy-MM-dd")))
+                dias: @Json.Serialize(marcar.Select(d => d.ToString("yyyy-MM-dd"))),
+                atuais: @(retirar.Count > 0 ? Json.Serialize(marcar.Concat(retirar).Select(d => d.ToString("yyyy-MM-dd"))) : Json.Serialize(null))
             });
         </script>
     }

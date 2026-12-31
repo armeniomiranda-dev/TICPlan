@@ -1,4 +1,5 @@
 using AppTIC.Web.Data;
+using AppTIC.Web.Models.Domain;
 using AppTIC.Web.Models.Terminal;
 using Microsoft.EntityFrameworkCore;
 
@@ -7,7 +8,8 @@ namespace AppTIC.Web.Services;
 public record SimulacaoOrigem(
     int CirculacaoId, DateOnly Data, string ViagemId, string Operador,
     string? Linha, string? Origem, string? Destino,
-    TimeOnly? Chegada, TimeOnly? Partida, int PermanenciaMinutos, ZonaCais? Categoria = null);
+    TimeOnly? Chegada, TimeOnly? Partida, int PermanenciaMinutos, ZonaCais? Categoria = null,
+    HoraCalculada Calculada = HoraCalculada.Nenhuma);
 
 /// <summary>
 /// Categoria: zona de cais da circulação (Lisboa/Internacional/Norte/Comum), em texto para o JS.
@@ -43,28 +45,16 @@ public class SimulacaoService(ApplicationDbContext db, IConfiguration config)
                 Linha = d.Circulacao.LinhaId,
                 Origem = d.Circulacao.Origem == null ? null : d.Circulacao.Origem.Nome,
                 Destino = d.Circulacao.Destino == null ? null : d.Circulacao.Destino.Nome,
-                d.Circulacao.Chegada,
-                d.Circulacao.Partida,
+                d.Horario!.Chegada,
+                d.Horario.Partida,
+                d.Horario.Calculada,
                 d.Circulacao.TempoEmbarqueMinutos,
                 d.Circulacao.Categoria
             }).ToListAsync(ct);
 
-        var ids = dias.Select(d => d.CirculacaoId).Distinct().ToArray();
-        var periodos = await db.CirculacaoHorariosTic.AsNoTracking()
-            .Where(h => ids.Contains(h.CirculacaoId) && h.DataInicio <= seguinte && h.DataFim >= anterior)
-            .Select(h => new { h.CirculacaoId, h.DataInicio, h.DataFim, h.Chegada, h.Partida })
-            .ToListAsync(ct);
-        var porCirculacao = periodos.ToLookup(h => h.CirculacaoId);
-
-        return dias.Select(d =>
-            {
-                var periodo = porCirculacao[d.CirculacaoId].FirstOrDefault(h => h.DataInicio <= d.Data && d.Data <= h.DataFim);
-                return CriarPassagem(dia, new SimulacaoOrigem(
+        return dias.Select(d => CriarPassagem(dia, new SimulacaoOrigem(
                     d.CirculacaoId, d.Data, d.ViagemId, d.Operador, d.Linha, d.Origem, d.Destino,
-                    periodo is not null ? periodo.Chegada : d.Chegada,
-                    periodo is not null ? periodo.Partida : d.Partida,
-                    d.TempoEmbarqueMinutos ?? permanenciaPorOmissao, d.Categoria));
-            })
+                    d.Chegada, d.Partida, d.TempoEmbarqueMinutos ?? permanenciaPorOmissao, d.Categoria, d.Calculada)))
             .OfType<SimulacaoPassagem>()
             .OrderBy(p => p.InicioSegundos).ThenBy(p => p.Id)
             .ToList();
@@ -72,7 +62,7 @@ public class SimulacaoService(ApplicationDbContext db, IConfiguration config)
 
     public static SimulacaoPassagem? CriarPassagem(DateOnly dia, SimulacaoOrigem origem)
     {
-        var permanencia = OcupacaoTerminal.Permanencia(origem.Data, origem.Chegada, origem.Partida, origem.PermanenciaMinutos);
+        var permanencia = OcupacaoTerminal.Permanencia(origem.Data, origem.Chegada, origem.Partida, origem.PermanenciaMinutos, origem.Calculada);
         if (permanencia is null) return null;
         var inicioDia = dia.ToDateTime(TimeOnly.MinValue);
         if (permanencia.Inicio >= inicioDia.AddDays(1) || permanencia.Fim < inicioDia ||
@@ -82,8 +72,8 @@ public class SimulacaoService(ApplicationDbContext db, IConfiguration config)
             origem.Linha, origem.Origem, origem.Destino, origem.Data,
             (int)(permanencia.Inicio - inicioDia).TotalSeconds,
             (int)(permanencia.Fim - inicioDia).TotalSeconds,
-            origem.Chegada is null || origem.Partida is null,
+            !permanencia.Passagem,
             origem.Categoria?.ToString(),
-            origem.Chegada is not null, origem.Partida is not null);
+            permanencia.Chega, permanencia.Parte);
     }
 }

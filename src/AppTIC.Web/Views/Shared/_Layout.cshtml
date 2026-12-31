@@ -54,8 +54,8 @@
                                 </li>
                             }
                             @{
-                                var menuPlaneamento = new[] { "Paragens", "Circulacoes", "Calendario", "Pedidos", "MatriculasD1", "Declaracoes", "NumeracaoIdTic" }.Any(c => Active(c) != "");
-                                var menuDados = new[] { "Exportacao", "GtfsFeeds", "Importacoes", "PlanosOperacao" }.Any(c => Active(c) != "");
+                                var menuPlaneamento = new[] { "Paragens", "Circulacoes", "Calendario", "Feriados", "PlanosOperacao", "Pedidos", "MatriculasD1", "Declaracoes", "NumeracaoIdTic" }.Any(c => Active(c) != "");
+                                var menuDados = new[] { "Exportacao", "GtfsFeeds", "Importacoes" }.Any(c => Active(c) != "");
                             }
                             <li class="nav-item dropdown">
                                 <a class="nav-link dropdown-toggle text-nowrap @(menuPlaneamento ? "active" : "")" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false"><i class="bi bi-bus-front"></i> Planeamento</a>
@@ -63,7 +63,12 @@
                                     <li><a class="dropdown-item @Active("Paragens")" asp-controller="Paragens" asp-action="Index"><i class="bi bi-geo-alt"></i> Paragens</a></li>
                                     <li><a class="dropdown-item @Active("Circulacoes")" asp-controller="Circulacoes" asp-action="Index"><i class="bi bi-bus-front"></i> Circulações</a></li>
                                     <li><a class="dropdown-item" asp-controller="Circulacoes" asp-action="Rotacoes"><i class="bi bi-arrow-repeat"></i> Interlining</a></li>
-                                    <li><a class="dropdown-item @Active("Calendario")" asp-controller="Calendario" asp-action="Index"><i class="bi bi-calendar3"></i> Calendário</a></li>
+                                    <li><a class="dropdown-item @Active("Feriados")" asp-controller="Feriados" asp-action="Index"><i class="bi bi-calendar-heart"></i> Feriados</a></li>
+                                    <li><a class="dropdown-item" asp-controller="Calendario" asp-action="Vista"><i class="bi bi-calendar-week"></i> Chegadas e partidas</a></li>
+                                    @if (isAdmin)
+                                    {
+                                        <li><a class="dropdown-item @Active("PlanosOperacao")" asp-controller="PlanosOperacao" asp-action="Index"><i class="bi bi-journal-bookmark"></i> Planos de operação</a></li>
+                                    }
                                     <li><a class="dropdown-item @Active("Pedidos")" asp-controller="Pedidos" asp-action="Index"><i class="bi bi-pencil-square"></i> Pedidos</a></li>
                                     <li><a class="dropdown-item @Active("MatriculasD1")" asp-controller="MatriculasD1" asp-action="Index"><i class="bi bi-truck-front"></i> Matrículas do dia seguinte</a></li>
                                     <li><hr class="dropdown-divider" /></li>
@@ -99,7 +104,6 @@
                                     @if (isAdmin)
                                     {
                                         <li><a class="dropdown-item @Active("Importacoes")" asp-controller="Importacoes" asp-action="Index"><i class="bi bi-box-arrow-in-down"></i> Importações</a></li>
-                                        <li><a class="dropdown-item @Active("PlanosOperacao")" asp-controller="PlanosOperacao" asp-action="Index"><i class="bi bi-journal-bookmark"></i> Planos de operação</a></li>
                                     }
                                 </ul>
                             </li>
@@ -146,6 +150,17 @@
         </main>
     </div>
     <footer class="rodape-mobt small py-2 px-4"><img src="~/img/mobt-porto-branco.svg" alt="MOBT Porto" />MobtTIC &middot; Planeamento de circulações no TIC</footer>
+
+    @* Confirmações de toda a aplicação: appTic.confirmar e data-confirmar (site.js). *@
+    <div class="modal fade" id="modalConfirmar" tabindex="-1" aria-labelledby="confirmarTitulo" aria-describedby="confirmarMensagem" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header"><h2 class="modal-title fs-5" id="confirmarTitulo"></h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div>
+                <div class="modal-body" id="confirmarMensagem"></div>
+                <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" id="confirmarCancelar">Cancelar</button><button type="button" class="btn btn-primary" id="confirmarOk">Confirmar</button></div>
+            </div>
+        </div>
+    </div>
 
     <script src="~/lib/jquery/dist/jquery.min.js"></script>
     <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>

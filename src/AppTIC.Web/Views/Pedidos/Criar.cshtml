@@ -5,6 +5,8 @@
     {
         TipoPedido.NovaCirculacao => ("Pedido de nova circulação", "bi-plus-circle"),
         TipoPedido.Remocao => ("Remoção de circulação", "bi-x-circle"),
+        TipoPedido.NovoHorario => ("Pedido de novo horário", "bi-clock-history"),
+        TipoPedido.AlteracaoDias => ("Pedido de alteração de dias", "bi-calendar-check"),
         _ => ("Pedido de alteração", "bi-pencil-square")
     };
     ViewData["Title"] = c is null ? titulo : $"{titulo} · {c.ViagemId}";
@@ -14,11 +16,16 @@
     var min = ViewBag.Min as DateOnly? ?? DateOnly.FromDateTime(DateTime.Today);
     var max = ViewBag.Max as DateOnly? ?? min;
     var calendario = ViewBag.Calendario as List<string> ?? [];
-    var diasSemana = new[] { (1, "Seg"), (2, "Ter"), (3, "Qua"), (4, "Qui"), (5, "Sex"), (6, "Sáb"), (0, "Dom") };
+    var comCalendario = Model.Tipo is TipoPedido.NovaCirculacao or TipoPedido.NovoHorario or TipoPedido.AlteracaoDias;
+    var alteracaoDias = Model.Tipo == TipoPedido.AlteracaoDias;
+    var horarios = ViewBag.Horarios as List<LookupItem> ?? [];
+    var anos = ViewBag.Anos as int[] ?? [];
+    var outros = ViewBag.OutrosHorarios as Dictionary<string, string> ?? [];
+    var diasAtuais = ViewBag.DiasAtuais as List<string> ?? [];
 }
 <div class="page-header"><h1><i class="bi @icone"></i> @titulo @if (c is not null) { <span class="text-primary">@c.ViagemId</span> }</h1></div>
 
-<form asp-action="Criar" method="post" class="card card-form" style="max-width: @(Model.Tipo == TipoPedido.NovaCirculacao ? "1200px" : "860px")">
+<form asp-action="Criar" method="post" class="card card-form" style="max-width: @(comCalendario ? "1200px" : "860px")">
     <div class="card-body">
         <input type="hidden" asp-for="Tipo" />
         <input type="hidden" asp-for="CirculacaoId" />
@@ -76,42 +83,7 @@
                     <span asp-validation-for="NovaPartida" class="text-danger small"></span>
                 </div>
                 <div class="col-12">
-                    <div class="border rounded p-2">
-                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-                            <span class="fw-semibold">Calendário @anoVigente <span class="badge text-bg-success" id="calContador"></span></span>
-                            <span class="small text-muted">Os pedidos de nova circulação são para o ano em vigor (@anoVigente), de @min.ToString("dd/MM/yyyy") a @max.ToString("dd/MM/yyyy").</span>
-                        </div>
-                        @if (min > max)
-                        {
-                            <div class="alert alert-warning small mb-2">O ano @anoVigente já terminou: aguarde a renovação das declarações para @(anoVigente + 1).</div>
-                        }
-                        <div class="row g-2 align-items-end small mb-2">
-                            <div class="col-auto"><label class="form-label mb-0" for="calDe">De</label><input type="date" class="form-control form-control-sm" id="calDe" value="@min.ToString("yyyy-MM-dd")" min="@min.ToString("yyyy-MM-dd")" max="@max.ToString("yyyy-MM-dd")" /></div>
-                            <div class="col-auto"><label class="form-label mb-0" for="calAte">Até</label><input type="date" class="form-control form-control-sm" id="calAte" value="@max.ToString("yyyy-MM-dd")" min="@min.ToString("yyyy-MM-dd")" max="@max.ToString("yyyy-MM-dd")" /></div>
-                            <div class="col-auto">
-                                @foreach (var (n, nome) in diasSemana)
-                                {
-                                    <div class="form-check form-check-inline me-2">
-                                        <input class="form-check-input cal-semana" type="checkbox" value="@n" id="sem@(n)" checked />
-                                        <label class="form-check-label" for="sem@(n)">@nome</label>
-                                    </div>
-                                }
-                            </div>
-                            <div class="col-auto d-flex gap-1">
-                                <button type="button" class="btn btn-sm btn-outline-success" onclick="calPeriodo(true)"><i class="bi bi-plus-lg"></i> Marcar</button>
-                                <button type="button" class="btn btn-sm btn-outline-danger" onclick="calPeriodo(false)"><i class="bi bi-dash-lg"></i> Desmarcar</button>
-                                <button type="button" class="btn btn-sm btn-outline-secondary" onclick="calendario.limpar()">Limpar</button>
-                            </div>
-                        </div>
-                        <div class="form-text mt-0 mb-2">Marque o período e os dias da semana e ajuste dia a dia no calendário (clique num dia para marcar/desmarcar; no nome do mês, o mês todo).</div>
-                        <input type="hidden" name="calendario" id="calendarioDias" />
-                        <div id="calendarioAno"></div>
-                        <span asp-validation-for="DataInicio" class="text-danger small d-block"></span>
-                        @if (ViewData.ModelState["Calendario"]?.Errors is { Count: > 0 } erros)
-                        {
-                            <span class="text-danger small d-block">@erros[0].ErrorMessage</span>
-                        }
-                    </div>
+                    <partial name="_CalendarioPedido" />
                 </div>
                 <div class="col-12">
                     <label asp-for="Descricao" class="form-label"></label>
@@ -134,6 +106,56 @@
                 <div class="col-12">
                     <label asp-for="Descricao" class="form-label">Motivo</label>
                     <textarea asp-for="Descricao" class="form-control" rows="3" placeholder="Ex.: serviço suprimido…"></textarea>
+                    <span asp-validation-for="Descricao" class="text-danger small"></span>
+                </div>
+            </div>
+        }
+        else if (comCalendario)
+        {
+            <p class="small text-muted">
+                @if (alteracaoDias)
+                {
+                    <text>Marque os dias em que a circulação <strong>@c?.ViagemId</strong> passa a realizar-se com este horário e desmarque os que deixam de se realizar.</text>
+                }
+                else
+                {
+                    <text>Indique as horas do novo horário da circulação <strong>@c?.ViagemId</strong> e os dias em que se realiza. Se o percurso também mudar, descreva-o no pedido.</text>
+                }
+                O pedido é analisado pela gestão do TIC: nada muda até ser aceite.</p>
+            <div class="row g-3">
+                <div class="col-md-5">
+                    <label asp-for="HorarioId" class="form-label">@(alteracaoDias ? "Horário" : "Percurso igual ao do horário")</label>
+                    <select asp-for="HorarioId" asp-items="@(new SelectList(horarios, "Value", "Text"))" class="form-select" data-recarregar="@(alteracaoDias ? "sim" : null)"></select>
+                    <span asp-validation-for="HorarioId" class="text-danger small"></span>
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label" for="ano">Ano</label>
+                    <select id="ano" name="ano" class="form-select" data-recarregar="sim">
+                        @foreach (var a in anos) { <option value="@a" selected="@(a == anoVigente)">@a</option> }
+                    </select>
+                </div>
+                @if (!alteracaoDias)
+                {
+                    <div class="col-md-5">
+                        <label asp-for="HorarioDesignacao" class="form-label">Designação (opcional)</label>
+                        <input asp-for="HorarioDesignacao" class="form-control" placeholder="ex.: Verão" />
+                    </div>
+                    <div class="col-md-3">
+                        <label asp-for="NovaChegada" class="form-label">Chegada ao TIC</label>
+                        <input asp-for="NovaChegada" type="time" class="form-control" value="@Model.NovaChegada?.ToString("HH:mm")" />
+                    </div>
+                    <div class="col-md-3">
+                        <label asp-for="NovaPartida" class="form-label">Partida do TIC</label>
+                        <input asp-for="NovaPartida" type="time" class="form-control" value="@Model.NovaPartida?.ToString("HH:mm")" />
+                    </div>
+                    <div class="col-12 mt-0"><span asp-validation-for="NovaPartida" class="text-danger small"></span></div>
+                }
+                <div class="col-12">
+                    <partial name="_CalendarioPedido" />
+                </div>
+                <div class="col-12">
+                    <label asp-for="Descricao" class="form-label"></label>
+                    <textarea asp-for="Descricao" class="form-control" rows="3" placeholder="@(alteracaoDias ? "Ex.: reforço nas férias escolares…" : "Ex.: horário de verão…")"></textarea>
                     <span asp-validation-for="Descricao" class="text-danger small"></span>
                 </div>
             </div>
@@ -184,13 +206,15 @@
 </form>
 
 @section Scripts {
-    @if (Model.Tipo == TipoPedido.NovaCirculacao)
+    @if (comCalendario)
     {
         <script src="~/js/calendario-ano.js" asp-append-version="true"></script>
         <script>
             const calendario = appTic.calendarioAno(document.getElementById("calendarioAno"), {
                 ano: @anoVigente, min: "@min.ToString("yyyy-MM-dd")", max: "@max.ToString("yyyy-MM-dd")",
                 dias: @Json.Serialize(calendario),
+                atuais: @(alteracaoDias ? Json.Serialize(diasAtuais) : Json.Serialize(null)),
+                outros: @Json.Serialize(outros),
                 input: document.getElementById("calendarioDias"), contador: document.getElementById("calContador")
             });
             function calPeriodo(marcar) {
@@ -199,6 +223,13 @@
                 if (semana.length === 0) return;
                 marcar ? calendario.adicionar(datas) : calendario.retirar(datas);
             }
+            // Mudar de ano (ou de horário, na alteração de dias) abre o calendário correspondente.
+            document.querySelectorAll('[data-recarregar="sim"]').forEach(s => s.addEventListener("change", () => {
+                const u = new URLSearchParams({ circulacaoId: "@Model.CirculacaoId", tipo: "@Model.Tipo", ano: document.getElementById("ano").value });
+                const horario = document.getElementById("HorarioId").value;
+                if (horario) u.set("horarioId", horario);
+                location.href = "@Url.Action("Criar")?" + u;
+            }));
         </script>
     }
 }

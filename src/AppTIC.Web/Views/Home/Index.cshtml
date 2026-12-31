@@ -35,7 +35,7 @@
     @foreach (var (titulo, valor, icone, controller) in cartoes)
     {
         <div class="col-6 col-md-4 col-xl">
-            <a class="card stat-card text-decoration-none h-100" asp-controller="@controller" asp-action="Index">
+            <a class="card stat-card text-decoration-none h-100" asp-controller="@controller" asp-action="@(controller == "Calendario" ? "Vista" : "Index")">
                 <div class="card-body">
                     <div class="text-muted small"><i class="bi bi-@icone"></i> @titulo</div>
                     <div class="display-6">@valor</div>

@@ -1,0 +1,59 @@
+@model PedidoAlteracao
+@* Escolha dos dias num pedido (nova circulação, novo horário e alteração de dias). O script está em Criar.cshtml. *@
+@{
+    var nova = Model.Tipo == TipoPedido.NovaCirculacao;
+    var alteracaoDias = Model.Tipo == TipoPedido.AlteracaoDias;
+    var anoVigente = (int)ViewBag.AnoVigente;
+    var min = (DateOnly)ViewBag.Min;
+    var max = (DateOnly)ViewBag.Max;
+    var outros = ViewBag.OutrosHorarios as Dictionary<string, string> ?? [];
+    var diasSemana = new[] { (1, "Seg"), (2, "Ter"), (3, "Qua"), (4, "Qui"), (5, "Sex"), (6, "Sáb"), (0, "Dom") };
+}
+<div class="border rounded p-2">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+        <span class="fw-semibold">Calendário @anoVigente <span class="badge text-bg-success" id="calContador"></span></span>
+        <span class="small text-muted">@(nova ? $"Os pedidos de nova circulação são para o ano em vigor ({anoVigente}), de" : "Dias que se podem pedir: de") @min.ToString("dd/MM/yyyy") a @max.ToString("dd/MM/yyyy").</span>
+    </div>
+    @if (min > max)
+    {
+        <div class="alert alert-warning small mb-2">O ano @anoVigente já terminou: aguarde a renovação das declarações para @(anoVigente + 1).</div>
+    }
+    <div class="row g-2 align-items-end small mb-2">
+        <div class="col-auto"><label class="form-label mb-0" for="calDe">De</label><input type="date" class="form-control form-control-sm" id="calDe" value="@min.ToString("yyyy-MM-dd")" min="@min.ToString("yyyy-MM-dd")" max="@max.ToString("yyyy-MM-dd")" /></div>
+        <div class="col-auto"><label class="form-label mb-0" for="calAte">Até</label><input type="date" class="form-control form-control-sm" id="calAte" value="@max.ToString("yyyy-MM-dd")" min="@min.ToString("yyyy-MM-dd")" max="@max.ToString("yyyy-MM-dd")" /></div>
+        <div class="col-auto">
+            @foreach (var (n, nome) in diasSemana)
+            {
+                <div class="form-check form-check-inline me-2">
+                    <input class="form-check-input cal-semana" type="checkbox" value="@n" id="sem@(n)" checked />
+                    <label class="form-check-label" for="sem@(n)">@nome</label>
+                </div>
+            }
+        </div>
+        <div class="col-auto d-flex gap-1">
+            <button type="button" class="btn btn-sm btn-outline-success" onclick="calPeriodo(true)"><i class="bi bi-plus-lg"></i> Marcar</button>
+            <button type="button" class="btn btn-sm btn-outline-danger" onclick="calPeriodo(false)"><i class="bi bi-dash-lg"></i> Desmarcar</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" onclick="calendario.@(alteracaoDias ? "repor" : "limpar")()">@(alteracaoDias ? "Repor" : "Limpar")</button>
+        </div>
+    </div>
+    <div class="form-text mt-0 mb-2">Marque o período e os dias da semana e ajuste dia a dia no calendário (clique num dia para marcar/desmarcar; no nome do mês, o mês todo).</div>
+    @if (!nova && (alteracaoDias || outros.Count > 0))
+    {
+        <div class="small mb-2 d-flex flex-wrap gap-3 cal-legenda">
+            <span><i class="cal-dia marcado"></i> com este horário</span>
+            @if (alteracaoDias)
+            {
+                <span><i class="cal-dia marcado acrescentado"></i> a acrescentar</span>
+                <span><i class="cal-dia retirado"></i> a retirar</span>
+            }
+            @if (outros.Count > 0) { <span><i class="cal-dia outro"></i> com outro horário (ao marcar, passa para este)</span> }
+        </div>
+    }
+    <input type="hidden" name="calendario" id="calendarioDias" />
+    <div id="calendarioAno"></div>
+    <span asp-validation-for="DataInicio" class="text-danger small d-block"></span>
+    @if (ViewData.ModelState["Calendario"]?.Errors is { Count: > 0 } erros)
+    {
+        <span class="text-danger small d-block">@erros[0].ErrorMessage</span>
+    }
+</div>

@@ -11,6 +11,8 @@
     const gravar = (k, v) => { try { sessionStorage.setItem(k, v); } catch { } };
 
     let tipo = ler(CHAVE_TIPO) || 'todos';
+    // Os utilizadores dos operadores não têm separadores (só veem o seu operador).
+    if (!document.querySelector(`#filtro-tipo [data-tipo="${CSS.escape(tipo)}"]`)) tipo = 'todos';
 
     const mapa = tempoRealMapa($('tempo-real-mapa'), $('tempo-real-popup'), {
         intervaloMs: INTERVALO,
@@ -23,6 +25,7 @@
     // ---- Camadas e rasto ----
     for (const op of ['flixbus', 'stcp', 'cp']) {
         const cb = $('mostrar-' + op);
+        if (!cb) continue;   // operador que o utilizador não vê
         cb.checked = mapa.visivel(op);
         cb.addEventListener('change', () => mapa.mostrar(op, cb.checked));
     }
@@ -42,7 +45,7 @@
     try {
         const f = JSON.parse(ler(CHAVE_FILTROS) || '{}');
         campos.texto.value = f.texto ?? '';
-        campos.operador.value = f.operador ?? '';
+        campos.operador.value = [...campos.operador.options].some(o => o.value === f.operador) ? f.operador : '';
         campos.movimento.value = f.movimento ?? '';
         campos.estado.value = f.estado ?? '';
         campos.passados.checked = !!f.passados;

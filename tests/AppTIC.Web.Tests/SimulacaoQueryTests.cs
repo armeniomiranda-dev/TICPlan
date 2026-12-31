@@ -38,14 +38,13 @@ public class SimulacaoQueryTests
             {
                 Id = 10, ViagemId = "A", OwnerId = "utilizador", Operador = op1,
                 Chegada = new TimeOnly(11, 0), Partida = new TimeOnly(11, 20),
-                Dias = [new CirculacaoDia { Data = dia }],
-                HorariosTic = [new CirculacaoHorarioTic { DataInicio = dia, DataFim = dia, Chegada = new(9, 0), Partida = new(9, 15) }]
+                Horarios = [new Horario { Codigo = "H1", Chegada = new(9, 0), Partida = new(9, 15), Dias = [new CirculacaoDia { CirculacaoId = 10, Data = dia }] }]
             },
             new Circulacao
             {
                 Id = 11, ViagemId = "B", OwnerId = "utilizador", Operador = op2,
                 Chegada = new TimeOnly(10, 0), Partida = new TimeOnly(10, 15),
-                Dias = [new CirculacaoDia { Data = dia }]
+                Horarios = [new Horario { Codigo = "H1", Chegada = new(10, 0), Partida = new(10, 15), Dias = [new CirculacaoDia { CirculacaoId = 11, Data = dia }] }]
             });
         await db.SaveChangesAsync();
         atual.IsAdmin = false;

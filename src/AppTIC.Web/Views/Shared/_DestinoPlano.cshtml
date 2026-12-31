@@ -18,7 +18,11 @@
         }
         else
         {
-            @if (Model.JaAplicada)
+            @if (Model.SoAtualiza)
+            {
+                <p class="mb-2">Sem importar circulações, só se corrigem as que já estão nos planos em vigor: não se criam planos nem circulações.</p>
+            }
+            else if (Model.JaAplicada)
             {
                 <input type="hidden" name="modo" value="@ModoPlano.ImportarNoSelecionado" />
                 <p class="mb-2">Esta importação já foi aplicada e volta aos planos em vigor de cada operador/grupo.</p>
@@ -38,7 +42,7 @@
             }
             @if (Model.Afetados.Count > 0)
             {
-                <div>@(substituir ? "Deixam de estar em vigor:" : "Recebem circulações novas e atualizadas:") <strong>@Lista(Model.Afetados.Select(p => p.Codigo))</strong></div>
+                <div>@(substituir ? "Deixam de estar em vigor:" : Model.SoAtualiza ? "São corrigidos:" : "Recebem circulações novas e atualizadas:") <strong>@Lista(Model.Afetados.Select(p => p.Codigo))</strong></div>
             }
             @if (Model.CodigosNovos.Count > 0)
             {
@@ -46,7 +50,7 @@
             }
             <div class="form-text">Cada dia vai para o plano do seu ano, contado pela chegada ao TIC
                 (uma circulação que chega a 31/12 e parte depois da meia-noite fica no plano do ano da chegada).
-                @(Model.VariosTitulares ? "Os operadores novos da folha também ficam com plano." : "Para importar só um ano, ajuste o intervalo de dias.")</div>
+                @(Model.SoAtualiza ? "" : Model.VariosTitulares ? "Os operadores novos da folha também ficam com plano." : "Para importar só um ano, ajuste o intervalo de dias.")</div>
         }
     </div>
 </div>

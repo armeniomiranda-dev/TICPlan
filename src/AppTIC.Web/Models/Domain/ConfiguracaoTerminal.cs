@@ -40,6 +40,15 @@ public class ConfiguracaoTerminal
     [Display(Name = "Distância da referência de entrada ao início do canal (m)")]
     public double DistanciaEntradaCanalMetros { get; set; } = 18;
 
+    public const int TempoEmbarquePorOmissao = 14;
+
+    /// <summary>
+    /// Importação do Excel: minutos para embarque/desembarque. Numa linha que termina no TIC (sem partida), partida = chegada +
+    /// tempo; numa que inicia (sem chegada), chegada = partida − tempo.
+    /// </summary>
+    [Display(Name = "Tempo de embarque/desembarque (min)")]
+    public int TempoEmbarqueMinutos { get; set; } = TempoEmbarquePorOmissao;
+
     public DateTime AtualizadoEm { get; set; }
 
     [StringLength(256)]
