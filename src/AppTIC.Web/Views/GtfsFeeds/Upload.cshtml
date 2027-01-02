@@ -37,7 +37,7 @@
                 <textarea asp-for="Descricao" class="form-control" rows="2"></textarea>
             </div>
         </div>
-        <p class="form-text mt-3 mb-0">O zip só pode ter os ficheiros de texto do GTFS (.txt em UTF-8 e locations.geojson): se tiver qualquer outra coisa (programas, scripts, documentos, outros zips) é recusado e não fica guardado. Depois é validado: ficheiros obrigatórios (agency, stops, routes, trips, stop_times, calendar/calendar_dates), contagens e datas de feed_info.txt. Depois é gerado um GTFS filtrado só com as viagens que passam nas paragens do TIC do operador (stop_id definidos na ficha do operador). Cada passo fica no registo do feed. Feeds grandes (ex. FlixBus) podem demorar cerca de um minuto.</p>
+        <p class="form-text mt-3 mb-0">O zip só pode ter os ficheiros de texto do GTFS; com qualquer outro conteúdo é recusado. Feeds grandes podem demorar cerca de um minuto.</p>
     </div>
     <div class="card-footer d-flex gap-2">
         <button type="submit" class="btn btn-primary"><i class="bi bi-upload"></i> Carregar</button>
