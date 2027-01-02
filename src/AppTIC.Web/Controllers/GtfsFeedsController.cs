@@ -118,8 +118,8 @@ public class GtfsFeedsController(ApplicationDbContext db, GtfsFeedService gtfs, 
         }
     }
 
-    /// <summary>Circulações de um dia ao lado das viagens do GTFS filtrado TIC, pelo código da circulação.</summary>
-    public async Task<IActionResult> Cruzamento(int id, DateOnly? dia, CancellationToken ct)
+    /// <summary>Horários de um plano de operação (o ano todo) ao lado das viagens do GTFS filtrado TIC, pelo código da circulação.</summary>
+    public async Task<IActionResult> Cruzamento(int id, int? planoId, CancellationToken ct)
     {
         var feed = await db.GtfsFeeds.Include(f => f.Operador!.Grupo).FirstOrDefaultAsync(f => f.Id == id, ct);
         if (feed is null) return NotFound();
@@ -128,18 +128,54 @@ public class GtfsFeedsController(ApplicationDbContext db, GtfsFeedService gtfs, 
             TempData["Erro"] = "Só se cruzam feeds da FlixBus e da Rede Expressos com GTFS filtrado TIC.";
             return RedirectToAction(nameof(Details), new { id });
         }
+        var opcoesPlano = await cruzamento.PlanosAsync(metodologia, ct);
+        // Por omissão, o plano deste ano; senão o mais recente.
+        var plano = planoId is null ? opcoesPlano.FirstOrDefault(p => p.Ano == DateTime.Today.Year) ?? opcoesPlano.FirstOrDefault()
+            : opcoesPlano.FirstOrDefault(p => p.Id == planoId);
+        if (plano is null)
+        {
+            TempData["Erro"] = planoId is null ? "O operador deste feed não tem nenhum plano de operação em vigor para cruzar." : "O plano escolhido não está em vigor ou é de outro operador.";
+            return RedirectToAction(nameof(Details), new { id });
+        }
         ViewBag.Feed = feed;
-        ViewBag.Dia = dia ?? DateOnly.FromDateTime(DateTime.Today);
+        ViewBag.Planos = opcoesPlano;
+        ViewBag.Plano = plano;
         ViewBag.Metodologia = metodologia;
         try
         {
-            return View(await cruzamento.DoFeedAsync(feed, metodologia, (DateOnly)ViewBag.Dia, ct));
+            return View(await cruzamento.DoPlanoAsync(feed, metodologia, plano, ct));
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or CsvHelper.CsvFormatException)
         {
             TempData["Erro"] = $"Não foi possível ler o GTFS filtrado TIC: {ex.Message}";
             return RedirectToAction(nameof(Details), new { id });
         }
+    }
+
+    /// <param name="Escolhidos">null = todos os que têm hora igual; senão só estes, avaliados na página.</param>
+    public record AplicarTripIdsRequest(int PlanoId, List<TripIdEscolhido>? Escolhidos);
+
+    /// <summary>Grava o trip_id do GTFS nos horários do plano.</summary>
+    [HttpPost, ValidateAntiForgeryToken, Authorize(Roles = Roles.Admin)]
+    public async Task<IActionResult> AplicarTripIds(int id, [FromBody] AplicarTripIdsRequest? req, CancellationToken ct)
+    {
+        if (req is null || req.Escolhidos is { Count: 0 }) return BadRequest("Escolha pelo menos um horário.");
+        var feed = await db.GtfsFeeds.Include(f => f.Operador!.Grupo).FirstOrDefaultAsync(f => f.Id == id, ct);
+        if (feed is null) return NotFound();
+        if (CodigoCirculacao.Metodologia(feed.Operador) is not { } metodologia) return BadRequest("Só se cruzam feeds da FlixBus e da Rede Expressos.");
+        if ((await cruzamento.PlanosAsync(metodologia, ct)).FirstOrDefault(p => p.Id == req.PlanoId) is not { } plano)
+            return BadRequest("O plano já não está em vigor. Atualize a página.");
+        TripIdsAplicados r;
+        try { r = await cruzamento.AplicarAsync(feed, metodologia, plano, req.Escolhidos, ct); }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or CsvHelper.CsvFormatException)
+        {
+            return BadRequest($"Não foi possível ler o GTFS filtrado TIC: {ex.Message}");
+        }
+        var texto = $"trip_id gravado em {r.Aplicados} horário(s) do plano {plano.Codigo}" + (r.Substituidos > 0 ? $", {r.Substituidos} dos quais tinham outro" : "")
+            + (r.Ignorados > 0 ? $"; {r.Ignorados} não aplicado(s) porque entretanto mudaram" : "") + ".";
+        await log.LogAsync(CategoriaRegisto.Gtfs, "Aplicar trip_id", $"{(req.Escolhidos is null ? "Hora igual" : "Escolhidos")}: {texto}", gtfsFeedId: feed.Id, ownerId: feed.OwnerId);
+        TempData[r.Ignorados > 0 ? "Erro" : "Ok"] = texto;
+        return Json(r);
     }
 
     // ---- Importação de paragens, circulações e calendário ----

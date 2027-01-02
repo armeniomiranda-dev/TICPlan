@@ -1,23 +1,34 @@
-@model List<CruzamentoLinha>
+@model CruzamentoPlano
 @{
     var feed = (GtfsFeed)ViewBag.Feed;
-    var dia = (DateOnly)ViewBag.Dia;
+    var plano = (PlanoOperacao)ViewBag.Plano;
     var flixbus = (MetodologiaGtfs)ViewBag.Metodologia == MetodologiaGtfs.Flixbus;
+    var admin = User.IsInRole(Roles.Admin);
     ViewData["Title"] = $"Cruzamento {feed.Nome}";
     static string Classe(EstadoCruzamento e) => e switch
     {
         EstadoCruzamento.Igual => "bg-success",
-        EstadoCruzamento.HoraDiferente => "bg-warning text-dark",
+        EstadoCruzamento.HoraDiferente or EstadoCruzamento.SemDiasComuns => "bg-warning text-dark",
         EstadoCruzamento.SemGtfs => "bg-danger",
         _ => "bg-secondary"
     };
-    var linhas = Model.Select(l => new
+    static string? Hora(TimeOnly? h, bool calculada) => h is null ? null : $"{h:HH\\:mm}{(calculada ? " *" : "")}";
+    var linhas = Model.Linhas.Select((l, i) => new
     {
-        Estado = l.Texto, Classe = Classe(l.Estado), l.Codigo, l.Circulacao?.Operador, Linha = l.Circulacao?.Linha ?? l.Gtfs?.Linha,
-        Chegada = l.Circulacao?.Chegada?.ToString("HH:mm"), Partida = l.Circulacao?.Partida?.ToString("HH:mm"),
+        Id = i, HorarioId = l.Horario?.Id, CirculacaoId = l.Horario?.CirculacaoId,
+        Estado = l.Estado.Texto(), Classe = Classe(l.Estado), Codigo = l.Codigo ?? "", Horario = l.Horario?.Codigo, l.Horario?.Operador,
+        Linha = l.Horario?.Linha, LinhaGtfs = l.Gtfs?.Linha, l.LinhaDiferente,
+        Chegada = Hora(l.Horario?.Chegada, l.Horario?.Calculada == HoraCalculada.Chegada), Partida = Hora(l.Horario?.Partida, l.Horario?.Calculada == HoraCalculada.Partida),
         ChegadaGtfs = l.Gtfs?.Chegada.ToString("HH:mm"), PartidaGtfs = l.Gtfs?.Partida.ToString("HH:mm"),
-        Diferenca = l.DiferencaMinutos, l.Gtfs?.TripId
+        Diferenca = l.DiferencaMinutos, Dias = l.Horario is null ? (int?)null : l.DiasComuns,
+        TripId = l.Gtfs?.TripId, Outros = l.OutrosTripIds.Count, OutrosTexto = string.Join(", ", l.OutrosTripIds),
+        Atual = l.Horario?.TripId, l.Aplicado,
+        Avaliar = l.Horario is not null && l.Gtfs is not null && !l.Aplicado && l.Estado != EstadoCruzamento.Igual
     }).ToList();
+    var iguais = Model.Linhas.Where(l => l.Estado == EstadoCruzamento.Igual && !l.Aplicado).ToList();
+    var aSubstituir = iguais.Count(l => l.Horario!.TripId is not null);
+    var porAvaliar = linhas.Count(l => l.Avaliar);
+    var comOutros = linhas.Count(l => l.Outros > 0);
 }
 <div class="page-header">
     <h1>Cruzamento com o GTFS <small class="text-muted fs-5">@feed.Nome · @(feed.Operador?.Abreviatura ?? feed.Operador?.Designacao)</small></h1>
@@ -25,44 +36,95 @@
 </div>
 
 <form method="get" asp-action="Cruzamento" asp-route-id="@feed.Id" class="d-flex flex-wrap align-items-center gap-2 mb-3">
-    <label for="dia">Dia</label>
-    <input type="date" class="form-control form-control-sm w-auto" id="dia" name="dia" value="@dia.ToString("yyyy-MM-dd")" onchange="this.form.submit()" />
-    @foreach (var g in Model.GroupBy(l => l.Estado).OrderBy(g => g.Key))
+    <label for="planoId">Plano de operação</label>
+    <select class="form-select form-select-sm w-auto" id="planoId" name="planoId" onchange="this.form.submit()">
+        @foreach (var p in (List<PlanoOperacao>)ViewBag.Planos)
+        {
+            <option value="@p.Id" selected="@(p.Id == plano.Id)">@p.Codigo · @(p.Operador?.Abreviatura ?? p.Operador?.Designacao) · 01/01/@p.Ano a 31/12/@p.Ano</option>
+        }
+    </select>
+    @foreach (var g in Model.Linhas.GroupBy(l => l.Estado).OrderBy(g => g.Key))
     {
-        <span class="badge @Classe(g.Key)">@g.First().Texto: @g.Count()</span>
+        <button type="button" class="badge border-0 @Classe(g.Key)" data-estado="@g.Key.Texto()" aria-pressed="false" title="Mostrar só estes">@g.Key.Texto(): @g.Count()</button>
     }
 </form>
 
+@if (Model.GtfsInicio is { } de && Model.GtfsFim is { } ate)
+{
+    <p class="text-muted small mb-1">Em @plano.Ano, o GTFS tem viagens de @de.ToString("dd/MM/yyyy") a @ate.ToString("dd/MM/yyyy"): a comparação só conta esses dias.</p>
+}
+else
+{
+    <div class="alert alert-warning">O GTFS não tem viagens no TIC em @plano.Ano.</div>
+}
 <p class="text-muted small">
-    Só as viagens do GTFS filtrado TIC. O código vem do <code>trip_id</code>:
+    O código vem do <code>trip_id</code>:
     @if (flixbus)
     {
         <text><code>1000-10-0900032027-PGA#LBO-00</code> → <code>1000TN10</code>.</text>
     }
     else
     {
-        <text><code>101101-00602-8-0</code> → <code>006-02</code>.</text>
+        <text><code>101750:00801:63:0</code> → <code>008-01</code>. A linha do GTFS é o <code>bus_number</code>.</text>
     }
-    A hora é igual quando o <code>departure_time</code> no TIC coincide com a partida ou com a chegada da circulação. Horas de Lisboa.
+    A hora é igual quando o <code>departure_time</code> no TIC coincide com a partida ou com a chegada do horário. As horas com * foram calculadas na importação com o tempo de embarque/desembarque e não contam. Horas de Lisboa.
+    @if (comOutros > 0)
+    {
+        <text>Em @comOutros horário(s) o GTFS tem vários <code>trip_id</code> com o mesmo código: o horário guarda só um, o que se realiza à mesma hora em mais dias.</text>
+    }
 </p>
 
+@if (admin)
+{
+    <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+        <button type="button" class="btn btn-primary" id="aplicarIguais" disabled="@(iguais.Count == 0)"><i class="bi bi-check2-all"></i> Aplicar trip_id aos de hora igual (@iguais.Count)</button>
+        <button type="button" class="btn btn-outline-primary" id="aplicarEscolhidos" disabled>Aplicar escolhidos (<span id="numEscolhidos">0</span>)</button>
+        <span class="text-muted small">@(porAvaliar > 0 ? $"{porAvaliar} por avaliar: assinale na tabela os que quer aplicar." : "Nada por avaliar.") Só se grava o trip_id; as horas não mudam.</span>
+    </div>
+}
+
 <script id="cruzEstadoTemplate" type="text/x-template">
-    <span class="badge ${Classe}">${Estado}</span>
+    <span class="badge ${Classe}">${Estado}</span>${if(Aplicado)} <i class="bi bi-check-circle-fill text-success" title="trip_id já gravado no horário"></i>${/if}
+</script>
+<script id="cruzCodigoTemplate" type="text/x-template">
+    ${if(CirculacaoId)}<a href="@Url.Action("Details", "Circulacoes", new { id = "" })/${CirculacaoId}">${Codigo}</a> <span class="text-muted small">${Horario}</span>${else}${Codigo}${/if}
+</script>
+<script id="cruzLinhaTemplate" type="text/x-template">
+    ${if(LinhaDiferente)}<span class="badge bg-warning text-dark" title="Diferente da linha da circulação">${LinhaGtfs}</span>${else}${if(LinhaGtfs)}${LinhaGtfs}${/if}${/if}
+</script>
+<script id="cruzTripTemplate" type="text/x-template">
+    ${if(TripId)}${TripId}${/if}${if(Outros)} <span class="badge bg-light text-dark border" title="${OutrosTexto}">+${Outros}</span>${/if}
 </script>
 <ejs-grid id="gridCruzamento" dataSource="@linhas" allowPaging="true" allowSorting="true" allowFiltering="true" allowExcelExport="true"
+          load="cruzCarregar" rowSelected="cruzEscolha" rowDeselected="cruzEscolha"
           toolbar="@(new List<string> { "Search", "ExcelExport" })" toolbarClick="appTic.gridToolbarClick">
     <e-grid-filtersettings type="Excel"></e-grid-filtersettings>
     <e-grid-pagesettings pageSize="25"></e-grid-pagesettings>
+    <e-grid-selectionsettings type="Multiple" checkboxOnly="true" persistSelection="true"></e-grid-selectionsettings>
     <e-grid-columns>
-        <e-grid-column field="Estado" headerText="Resultado" template="#cruzEstadoTemplate" width="150"></e-grid-column>
-        <e-grid-column field="Codigo" headerText="Circulação" width="110"></e-grid-column>
+        <e-grid-column type="checkbox" visible="@admin" width="50"></e-grid-column>
+        <e-grid-column field="Id" isPrimaryKey="true" visible="false"></e-grid-column>
+        <e-grid-column field="Estado" headerText="Resultado" template="#cruzEstadoTemplate" width="180"></e-grid-column>
+        <e-grid-column field="Codigo" headerText="Circulação" template="#cruzCodigoTemplate" width="130"></e-grid-column>
         <e-grid-column field="Operador" headerText="Operador" width="130"></e-grid-column>
         <e-grid-column field="Linha" headerText="Linha" width="100"></e-grid-column>
-        <e-grid-column field="Chegada" headerText="Chegada" textAlign="Center" width="100"></e-grid-column>
-        <e-grid-column field="Partida" headerText="Partida" textAlign="Center" width="100"></e-grid-column>
-        <e-grid-column field="ChegadaGtfs" headerText="Cheg. GTFS" textAlign="Center" width="110"></e-grid-column>
-        <e-grid-column field="PartidaGtfs" headerText="Part. GTFS" textAlign="Center" width="110"></e-grid-column>
-        <e-grid-column field="Diferenca" headerText="Dif. (min)" textAlign="Right" width="100"></e-grid-column>
-        <e-grid-column field="TripId" headerText="trip_id" width="250"></e-grid-column>
+        <e-grid-column field="LinhaGtfs" headerText="Linha GTFS" template="#cruzLinhaTemplate" width="140"></e-grid-column>
+        <e-grid-column field="Chegada" headerText="Chegada" textAlign="Center" width="125"></e-grid-column>
+        <e-grid-column field="Partida" headerText="Partida" textAlign="Center" width="125"></e-grid-column>
+        <e-grid-column field="ChegadaGtfs" headerText="Cheg. GTFS" textAlign="Center" width="145"></e-grid-column>
+        <e-grid-column field="PartidaGtfs" headerText="Part. GTFS" textAlign="Center" width="145"></e-grid-column>
+        <e-grid-column field="Diferenca" headerText="Dif. (min)" textAlign="Right" width="125"></e-grid-column>
+        <e-grid-column field="Dias" headerText="Dias em comum" textAlign="Right" width="165"></e-grid-column>
+        <e-grid-column field="TripId" headerText="trip_id do GTFS" template="#cruzTripTemplate" width="280"></e-grid-column>
+        <e-grid-column field="Atual" headerText="trip_id do horário" width="250"></e-grid-column>
     </e-grid-columns>
 </ejs-grid>
+
+@section Scripts {
+    <script>
+        window.cruzamentoGtfs = {
+            url: '@Url.Action("AplicarTripIds", new { id = feed.Id })', planoId: @plano.Id, iguais: @iguais.Count, substituir: @aSubstituir
+        };
+    </script>
+    <script src="~/js/gtfs-cruzamento.js" asp-append-version="true"></script>
+}

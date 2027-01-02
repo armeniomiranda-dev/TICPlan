@@ -20,6 +20,9 @@ public record GtfsViagem(string TripId, string RouteId, string ServiceId, IReadO
     /// <summary>arrival_time e departure_time na paragem do TIC, tal como no stop_times: segundos desde o início do dia de serviço, no fuso da agência.</summary>
     public int? SegundosChegadaTic { get; init; }
     public int? SegundosPartidaTic { get; init; }
+
+    /// <summary>bus_number do trips.txt: coluna da Rede Expressos, fora do modelo GTFS, com a linha comercial (LinhaId da circulação).</summary>
+    public string? BusNumber { get; init; }
 }
 
 /// <summary>Conteúdo do GTFS filtrado TIC, pronto a importar.</summary>
@@ -251,7 +254,7 @@ public class GtfsImportService(ApplicationDbContext db, GtfsFeedService gtfs, Pl
                 novas++;
             }
             var rota = dados.Rotas.GetValueOrDefault(v.RouteId);
-            c.LinhaId = Truncar(rota?.Linha, 50);
+            c.LinhaId = Truncar(v.BusNumber ?? rota?.Linha, 50);
             c.DesignacaoLinha = Truncar(rota?.Designacao, 200);
             c.Origem = paragens[v.Paragens[0]];
             c.Destino = paragens[v.Paragens[^1]];
@@ -352,12 +355,12 @@ public class GtfsImportService(ApplicationDbContext db, GtfsFeedService gtfs, Pl
                 dados.Rotas[id] = new GtfsRota(id, string.IsNullOrEmpty(curto) ? id : curto, string.IsNullOrEmpty(longo) ? null : longo);
             });
 
-        var trips = new Dictionary<string, (string Route, string Service)>(StringComparer.Ordinal);
+        var trips = new Dictionary<string, (string Route, string Service, string? Bus)>(StringComparer.Ordinal);
         if (Entry("trips.txt") is { } tripsEntry)
             GtfsTicFilter.ForEachRow(tripsEntry, row =>
             {
                 if (row.Get("trip_id") is { Length: > 0 } id)
-                    trips[id] = (row.Get("route_id") ?? "", row.Get("service_id") ?? "");
+                    trips[id] = (row.Get("route_id") ?? "", row.Get("service_id") ?? "", row.Get("bus_number") is { Length: > 0 } bus ? bus : null);
             });
 
         var horarios = new Dictionary<string, List<(int Seq, string Stop, string? Chegada, string? Partida)>>(StringComparer.Ordinal);
@@ -370,7 +373,7 @@ public class GtfsImportService(ApplicationDbContext db, GtfsFeedService gtfs, Pl
                 list.Add((seq, s, row.Get("arrival_time"), row.Get("departure_time")));
             });
 
-        foreach (var (tripId, (routeId, serviceId)) in trips)
+        foreach (var (tripId, (routeId, serviceId, busNumber)) in trips)
         {
             if (!horarios.TryGetValue(tripId, out var list)) continue;
             list.Sort((a, b) => a.Seq.CompareTo(b.Seq));
@@ -389,7 +392,8 @@ public class GtfsImportService(ApplicationDbContext db, GtfsFeedService gtfs, Pl
             dados.Viagens.Add(new GtfsViagem(tripId, routeId, serviceId, paragens, hChegada, hPartida, chegada is not null ? dChegada : dPartida)
             {
                 SegundosChegadaTic = Segundos(list[noTic[0]].Chegada) ?? Segundos(list[noTic[0]].Partida),
-                SegundosPartidaTic = Segundos(list[noTic[^1]].Partida) ?? Segundos(list[noTic[^1]].Chegada)
+                SegundosPartidaTic = Segundos(list[noTic[^1]].Partida) ?? Segundos(list[noTic[^1]].Chegada),
+                BusNumber = busNumber
             });
         }
 

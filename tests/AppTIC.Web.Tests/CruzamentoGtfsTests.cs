@@ -14,10 +14,11 @@ public class CruzamentoGtfsTests
     [InlineData(MetodologiaGtfs.Flixbus, Flix, "1000TN10")]
     [InlineData(MetodologiaGtfs.Flixbus, "N785-2-2255012027-VGO#LBO-00", "N785TN2")]
     [InlineData(MetodologiaGtfs.Flixbus, "1000TN10", null)]
-    [InlineData(MetodologiaGtfs.RedeExpressos, "101101-00602-8-0", "006-02")]
+    [InlineData(MetodologiaGtfs.RedeExpressos, "101101:00602:8:0", "006-02")]
     [InlineData(MetodologiaGtfs.RedeExpressos, "101750:00801:63:0", "008-01")]
     [InlineData(MetodologiaGtfs.RedeExpressos, "008-01", null)]
-    [InlineData(MetodologiaGtfs.RedeExpressos, "101101-602-8-0", null)]
+    [InlineData(MetodologiaGtfs.RedeExpressos, "101101:602:8:0", null)]
+    [InlineData(MetodologiaGtfs.RedeExpressos, "101101-00602-8-0", null)]
     public void CodigoAPartirDoTripId(MetodologiaGtfs m, string tripId, string? codigo) => Assert.Equal(codigo, CodigoCirculacao.DoTripId(m, tripId));
 
     [Theory]
@@ -106,6 +107,37 @@ public class CruzamentoGtfsTests
         Assert.Equal((EstadoCruzamento.HoraDiferente, 15), (De(3).Estado, De(3).DiferencaMinutos));
         Assert.Equal(EstadoCruzamento.SemGtfs, De(4).Estado);
         Assert.Equal(["006-99", "006-02"], linhas.Where(l => l.Estado == EstadoCruzamento.SemCirculacao).Select(l => l.Codigo));
+    }
+
+    private static HorarioDoPlano H(int id, string viagem, int h, int m, string? linha = null, params int[] dias) =>
+        new(id, "H1", id, viagem, "RNE", linha, null, new(h, m), HoraCalculada.Nenhuma, null, dias.Select(d => new DateOnly(2027, 1, d)).ToHashSet());
+
+    private static IEnumerable<PassagemGtfs> V(string tripId, int h, int m, string? linha, params int[] dias) =>
+        dias.Select(d => new PassagemGtfs(tripId, CodigoCirculacao.DoTripId(MetodologiaGtfs.RedeExpressos, tripId), linha,
+            new DateTime(2027, 1, d, h, m, 0), new DateTime(2027, 1, d, h, m, 0)) { Dia = new DateOnly(2027, 1, d) });
+
+    [Fact]
+    public void CruzaOPlanoPorHorario()
+    {
+        var linhas = CruzamentoGtfs.CruzarPlano(MetodologiaGtfs.RedeExpressos,
+        [
+            H(1, "006-02", 10, 0, "50", 4, 5, 6), H(2, "006-02", 10, 30, "50", 9, 10), // dias úteis e fim de semana
+            H(3, "006-03", 11, 0, "12", 4), H(4, "006-04", 12, 0, null, 4), H(5, "006-05", 13, 0, null, 20), H(6, "006-06", 14, 0, null, 4)
+        ],
+        [
+            .. V("1:00602:8:0", 10, 0, "50", 4), .. V("2:00602:8:0", 10, 0, "50", 5, 6), .. V("3:00602:8:0", 10, 30, "50", 9, 10),
+            .. V("4:00603:8:0", 11, 0, "13", 4), .. V("5:00604:8:0", 12, 15, null, 4), .. V("6:00605:8:0", 13, 0, null, 4), .. V("7:00699:8:0", 15, 0, null, 4, 5)
+        ]);
+
+        CruzamentoPlanoLinha De(int id) => linhas.Single(l => l.Horario?.Id == id);
+        Assert.Equal((EstadoCruzamento.Igual, "2:00602:8:0", 2), (De(1).Estado, De(1).Gtfs!.TripId, De(1).DiasComuns));
+        Assert.Equal(["1:00602:8:0", "3:00602:8:0"], De(1).OutrosTripIds.Order());
+        Assert.Equal((EstadoCruzamento.Igual, "3:00602:8:0"), (De(2).Estado, De(2).Gtfs!.TripId));
+        Assert.Equal((EstadoCruzamento.Igual, true), (De(3).Estado, De(3).LinhaDiferente));
+        Assert.Equal((EstadoCruzamento.HoraDiferente, 15), (De(4).Estado, De(4).DiferencaMinutos));
+        Assert.Equal(EstadoCruzamento.SemDiasComuns, De(5).Estado);
+        Assert.Equal(EstadoCruzamento.SemGtfs, De(6).Estado);
+        Assert.Equal("7:00699:8:0", Assert.Single(linhas, l => l.Estado == EstadoCruzamento.SemCirculacao).Gtfs!.TripId);
     }
 
     [Fact]

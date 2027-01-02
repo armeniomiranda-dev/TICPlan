@@ -32,14 +32,14 @@ public static partial class CodigoCirculacao
 
     /// <summary>
     /// FlixBus: "1000-10-0900032027-PGA#LBO-00" → índices 0 e 1 → "1000TN10".
-    /// Rede Expressos: "101101-00602-8-0" (ou com ":", como vem no feed) → índice 1, 3 + 2 dígitos → "006-02".
+    /// Rede Expressos: "101750:00801:63:0" → índice 1, 3 + 2 dígitos → "008-01".
     /// Null quando o trip_id não tem essa forma.
     /// </summary>
     public static string? DoTripId(MetodologiaGtfs metodologia, string tripId)
     {
         if (metodologia == MetodologiaGtfs.Flixbus)
             return TripIdFlixbus().Match(tripId) is { Success: true } m ? Flixbus(m.Groups["linha"].Value, m.Groups["viagem"].Value) : null;
-        var partes = tripId.Split('-', ':');
+        var partes = tripId.Split(':');
         return partes.Length >= 3 && partes[1] is { Length: 5 } p && p.All(char.IsAsciiDigit) ? $"{p[..3]}-{p[3..]}" : null;
     }
 
@@ -70,21 +70,58 @@ public record CirculacaoDoDia(int Id, string ViagemId, string Operador, string? 
     HoraCalculada Calculada = HoraCalculada.Nenhuma);
 
 /// <summary>Viagem do GTFS no TIC num dia: arrival_time e departure_time do stop_times, em hora de Lisboa.</summary>
-public record PassagemGtfs(string TripId, string? Codigo, string? Linha, DateTime Chegada, DateTime Partida);
+/// <param name="Linha">bus_number (Rede Expressos) ou, sem ele, a linha da rota.</param>
+public record PassagemGtfs(string TripId, string? Codigo, string? Linha, DateTime Chegada, DateTime Partida)
+{
+    /// <summary>Dia da circulação: o da chegada ao TIC ou, se a viagem começa lá, o da partida.</summary>
+    public DateOnly Dia { get; init; }
+}
 
-public enum EstadoCruzamento { Igual, HoraDiferente, SemGtfs, SemCirculacao }
+/// <summary>SemDiasComuns só existe no cruzamento por plano: o código é o mesmo, mas o horário e a viagem nunca se realizam no mesmo dia.</summary>
+public enum EstadoCruzamento { Igual, HoraDiferente, SemDiasComuns, SemGtfs, SemCirculacao }
 
 /// <param name="DiferencaMinutos">departure_time do GTFS menos a hora registada (positivo = mais tarde no GTFS).</param>
 public record CruzamentoLinha(EstadoCruzamento Estado, string? Codigo, CirculacaoDoDia? Circulacao, PassagemGtfs? Gtfs, int? DiferencaMinutos)
 {
-    public string Texto => Estado switch
+    public string Texto => Estado.Texto();
+}
+
+public static class EstadoCruzamentoExtensions
+{
+    public static string Texto(this EstadoCruzamento e) => e switch
     {
         EstadoCruzamento.Igual => "Hora igual",
         EstadoCruzamento.HoraDiferente => "Hora diferente",
+        EstadoCruzamento.SemDiasComuns => "Sem dias em comum",
         EstadoCruzamento.SemGtfs => "Sem viagem no GTFS",
         _ => "Sem circulação"
     };
 }
+
+/// <summary>Horário de uma circulação do plano, com os seus dias dentro do período do GTFS.</summary>
+public record HorarioDoPlano(int Id, string Codigo, int CirculacaoId, string ViagemId, string Operador, string? Linha,
+    TimeOnly? Chegada, TimeOnly? Partida, HoraCalculada Calculada, string? TripId, IReadOnlySet<DateOnly> Dias);
+
+/// <summary>Horário do plano e a viagem do GTFS que lhe corresponde.</summary>
+/// <param name="Gtfs">Passagem com a hora mais frequente da viagem, nos dias em comum.</param>
+/// <param name="DiasComuns">Dias em que o horário e a viagem se realizam.</param>
+/// <param name="OutrosTripIds">Outras viagens do GTFS com o mesmo código (a FlixBus publica um trip_id por mês): o horário só guarda um.</param>
+public record CruzamentoPlanoLinha(EstadoCruzamento Estado, string? Codigo, HorarioDoPlano? Horario, PassagemGtfs? Gtfs, int? DiferencaMinutos,
+    int DiasComuns, IReadOnlyList<string> OutrosTripIds)
+{
+    /// <summary>O horário já tem o trip_id desta viagem.</summary>
+    public bool Aplicado => Horario is not null && Gtfs is not null && Horario.TripId == Gtfs.TripId;
+    public bool LinhaDiferente => Horario?.Linha is { } a && Gtfs?.Linha is { } b && !a.Trim().Equals(b.Trim(), StringComparison.OrdinalIgnoreCase);
+}
+
+public record CruzamentoPlano(IReadOnlyList<CruzamentoPlanoLinha> Linhas, DateOnly? GtfsInicio, DateOnly? GtfsFim);
+
+/// <summary>Linha avaliada pelo utilizador: o trip_id é o que ele viu na página.</summary>
+public record TripIdEscolhido(int HorarioId, string TripId);
+
+/// <param name="Substituidos">Dos aplicados, os que tinham outro trip_id.</param>
+/// <param name="Ignorados">Escolhidos que entretanto mudaram e não foram aplicados.</param>
+public record TripIdsAplicados(int Aplicados, int Substituidos, int Ignorados);
 
 /// <summary>Cruza as circulações de um dia com as viagens do GTFS filtrado TIC, pelo código da circulação.</summary>
 public static class CruzamentoGtfs
@@ -95,7 +132,10 @@ public static class CruzamentoGtfs
     /// Viagens que passam no TIC no dia (o da chegada ao TIC ou, se a viagem começa lá, o da partida).
     /// As horas do stop_times estão no fuso da agência (a FlixBus publica em UTC): são convertidas para a hora de Lisboa.
     /// </summary>
-    public static List<PassagemGtfs> Passagens(GtfsDadosImportacao dados, MetodologiaGtfs metodologia, DateOnly dia)
+    public static List<PassagemGtfs> Passagens(GtfsDadosImportacao dados, MetodologiaGtfs metodologia, DateOnly dia) => Passagens(dados, metodologia, dia, dia);
+
+    /// <summary>As mesmas passagens, em todos os dias de [inicio, fim].</summary>
+    public static List<PassagemGtfs> Passagens(GtfsDadosImportacao dados, MetodologiaGtfs metodologia, DateOnly inicio, DateOnly fim)
     {
         var fuso = Fuso(dados.FusoHorario);
         var passagens = new List<PassagemGtfs>();
@@ -103,12 +143,13 @@ public static class CruzamentoGtfs
         {
             if (v.SegundosChegadaTic is not { } sc || v.SegundosPartidaTic is not { } sp || !dados.Servicos.TryGetValue(v.ServiceId, out var servico)) continue;
             // As horas podem passar das 24:00 (dias de serviço anteriores) e o fuso pode mudar o dia para os dois lados.
-            for (var s = dia.AddDays(-1 - Math.Max(sc, sp) / 86400); s <= dia.AddDays(1); s = s.AddDays(1))
+            var codigo = CodigoCirculacao.DoTripId(metodologia, v.TripId);
+            var linha = v.BusNumber ?? dados.Rotas.GetValueOrDefault(v.RouteId)?.Linha;
+            foreach (var s in servico.GetViewBetween(inicio.AddDays(-1 - Math.Max(sc, sp) / 86400), fim.AddDays(1)))
             {
-                if (!servico.Contains(s)) continue;
                 var (chegada, partida) = (Local(s, sc, fuso), Local(s, sp, fuso));
-                if (DateOnly.FromDateTime(v.Chegada is null ? partida : chegada) != dia) continue;
-                passagens.Add(new PassagemGtfs(v.TripId, CodigoCirculacao.DoTripId(metodologia, v.TripId), dados.Rotas.GetValueOrDefault(v.RouteId)?.Linha, chegada, partida));
+                var dia = DateOnly.FromDateTime(v.Chegada is null ? partida : chegada);
+                if (dia >= inicio && dia <= fim) passagens.Add(new PassagemGtfs(v.TripId, codigo, linha, chegada, partida) { Dia = dia });
             }
         }
         return passagens;
@@ -123,7 +164,7 @@ public static class CruzamentoGtfs
         {
             var codigo = CodigoCirculacao.DaCirculacao(metodologia, c.ViagemId);
             // Várias viagens com o mesmo código no mesmo dia: a de hora mais próxima.
-            var melhor = porCodigo[CodigoCirculacao.Chave(codigo)].Select(p => (Passagem: p, Diferenca: Diferenca(c, p)))
+            var melhor = porCodigo[CodigoCirculacao.Chave(codigo)].Select(p => (Passagem: p, Diferenca: Diferenca(c.Chegada, c.Partida, c.Calculada, p)))
                 .OrderBy(x => Math.Abs(x.Diferenca ?? int.MaxValue)).FirstOrDefault();
             if (melhor.Passagem is null)
             {
@@ -138,13 +179,55 @@ public static class CruzamentoGtfs
     }
 
     /// <summary>
+    /// Cruza os horários de um plano com as viagens do GTFS nesse ano, pelo código da circulação. Havendo várias viagens com o
+    /// mesmo código, fica a que se realiza em dias do horário, com a mesma linha, à mesma hora e em mais dias.
+    /// </summary>
+    public static List<CruzamentoPlanoLinha> CruzarPlano(MetodologiaGtfs metodologia, IEnumerable<HorarioDoPlano> horarios, IReadOnlyCollection<PassagemGtfs> passagens)
+    {
+        var viagens = passagens.GroupBy(p => p.TripId).Select(g => g.ToList()).ToList();
+        var porCodigo = viagens.Where(v => v[0].Codigo is not null).ToLookup(v => CodigoCirculacao.Chave(v[0].Codigo!));
+        var usados = new HashSet<string>();
+        var linhas = new List<CruzamentoPlanoLinha>();
+        foreach (var h in horarios)
+        {
+            var codigo = CodigoCirculacao.DaCirculacao(metodologia, h.ViagemId);
+            var chave = CodigoCirculacao.Chave(codigo);
+            var candidatas = porCodigo[chave].Select(v => Comparar(h, codigo, v))
+                .OrderBy(l => l.DiasComuns == 0).ThenBy(l => l.LinhaDiferente).ThenBy(l => l.DiferencaMinutos != 0).ThenByDescending(l => l.DiasComuns)
+                .ThenBy(l => Math.Abs(l.DiferencaMinutos ?? int.MaxValue)).ThenBy(l => l.Gtfs!.TripId, StringComparer.Ordinal).ToList();
+            if (candidatas.Count == 0)
+            {
+                linhas.Add(new CruzamentoPlanoLinha(EstadoCruzamento.SemGtfs, codigo, h, null, null, 0, []));
+                continue;
+            }
+            usados.Add(chave);
+            linhas.Add(candidatas[0] with { OutrosTripIds = candidatas.Skip(1).Select(l => l.Gtfs!.TripId).ToList() });
+        }
+        linhas.AddRange(viagens.Where(v => v[0].Codigo is not { } c || !usados.Contains(CodigoCirculacao.Chave(c)))
+            .Select(v => new CruzamentoPlanoLinha(EstadoCruzamento.SemCirculacao, v[0].Codigo, null, MaisFrequente(v), null, 0, [])));
+        return linhas.OrderBy(l => l.Codigo, StringComparer.Ordinal).ThenBy(l => l.Horario?.Id).ThenBy(l => l.Gtfs?.TripId, StringComparer.Ordinal).ToList();
+    }
+
+    private static CruzamentoPlanoLinha Comparar(HorarioDoPlano h, string codigo, List<PassagemGtfs> viagem)
+    {
+        var comuns = viagem.Where(p => h.Dias.Contains(p.Dia)).ToList();
+        var p = MaisFrequente(comuns.Count > 0 ? comuns : viagem);
+        var diferenca = Diferenca(h.Chegada, h.Partida, h.Calculada, p);
+        var estado = comuns.Count == 0 ? EstadoCruzamento.SemDiasComuns : diferenca == 0 ? EstadoCruzamento.Igual : EstadoCruzamento.HoraDiferente;
+        return new CruzamentoPlanoLinha(estado, codigo, h, p, diferenca, comuns.Count, []);
+    }
+
+    private static PassagemGtfs MaisFrequente(List<PassagemGtfs> passagens) =>
+        passagens.GroupBy(p => p.Partida.TimeOfDay).OrderByDescending(g => g.Count()).ThenBy(g => g.Key).First().First();
+
+    /// <summary>
     /// Minutos entre o departure_time e a hora registada: 0 se for igual à partida ou à chegada; senão conta a partida
     /// (ou a chegada, quando a linha termina no TIC). As horas calculadas na importação não são reais e não contam.
     /// </summary>
-    private static int? Diferenca(CirculacaoDoDia c, PassagemGtfs p)
+    private static int? Diferenca(TimeOnly? chegada, TimeOnly? partida, HoraCalculada calculada, PassagemGtfs p)
     {
-        var chegada = c.Calculada == HoraCalculada.Chegada ? null : c.Chegada;
-        var partida = c.Calculada == HoraCalculada.Partida ? null : c.Partida;
+        if (calculada == HoraCalculada.Chegada) chegada = null;
+        if (calculada == HoraCalculada.Partida) partida = null;
         var gtfs = TimeOnly.FromDateTime(p.Partida);
         int? Minutos(TimeOnly? h)
         {
@@ -186,14 +269,68 @@ public class GtfsTicCache
     }
 }
 
-public class CruzamentoGtfsService(ApplicationDbContext db, GtfsFeedService gtfs, GtfsTicCache cache)
+public class CruzamentoGtfsService(ApplicationDbContext db, GtfsFeedService gtfs, GtfsTicCache cache, GeracaoPlanoService geracao)
 {
-    /// <summary>Cruza um feed (só o GTFS filtrado TIC) com as circulações do operador, ou do seu grupo, nesse dia.</summary>
-    public async Task<List<CruzamentoLinha>> DoFeedAsync(GtfsFeed feed, MetodologiaGtfs metodologia, DateOnly dia, CancellationToken ct = default)
+    private async Task<GtfsDadosImportacao> LerAsync(GtfsFeed feed)
     {
         var caminho = gtfs.GetFullPathFiltrado(feed);
         if (caminho is null || !File.Exists(caminho)) throw new InvalidDataException("O feed ainda não tem GTFS filtrado TIC.");
-        var dados = await cache.LerAsync(feed.Id, caminho, gtfs.ParagensTic(feed.Operador));
+        return await cache.LerAsync(feed.Id, caminho, gtfs.ParagensTic(feed.Operador));
+    }
+
+    /// <summary>Planos em vigor que se podem cruzar com o feed: os dos operadores com a mesma regra de trip_id.</summary>
+    public async Task<List<PlanoOperacao>> PlanosAsync(MetodologiaGtfs metodologia, CancellationToken ct = default) =>
+        (await db.PlanosOperacao.AsNoTracking().Include(p => p.Operador).Where(p => p.Estado == EstadoPlano.EmVigor)
+            .OrderByDescending(p => p.Ano).ThenBy(p => p.OperadorId).ToListAsync(ct))
+        .Where(p => CodigoCirculacao.Metodologia(p.Operador) == metodologia).ToList();
+
+    /// <summary>Cruza os horários de um plano com o GTFS filtrado TIC, de 1 de janeiro a 31 de dezembro do ano do plano.</summary>
+    public async Task<CruzamentoPlano> DoPlanoAsync(GtfsFeed feed, MetodologiaGtfs metodologia, PlanoOperacao plano, CancellationToken ct = default)
+    {
+        var dados = await LerAsync(feed);
+        var passagens = CruzamentoGtfs.Passagens(dados, metodologia, PlanoOperacao.InicioAno(plano.Ano), PlanoOperacao.FimAno(plano.Ano));
+        DateOnly? inicio = passagens.Count == 0 ? null : passagens.Min(p => p.Dia), fim = passagens.Count == 0 ? null : passagens.Max(p => p.Dia);
+        // Só interessam os dias que o GTFS cobre.
+        var dias = (await db.CirculacaoDias.AsNoTracking().Where(d => d.Circulacao!.PlanoOperacaoId == plano.Id && d.Data >= inicio && d.Data <= fim)
+            .Select(d => new { d.HorarioId, d.Data }).ToListAsync(ct)).ToLookup(d => d.HorarioId, d => d.Data);
+        var horarios = (await db.Horarios.AsNoTracking().Where(h => h.Circulacao!.PlanoOperacaoId == plano.Id).Select(h => new
+            {
+                h.Id, h.Codigo, h.CirculacaoId, h.Circulacao!.ViagemId, h.Circulacao.LinhaId, h.Chegada, h.Partida, h.Calculada, h.TripId,
+                Operador = h.Circulacao.Operador!.Abreviatura == null || h.Circulacao.Operador.Abreviatura == "" ? h.Circulacao.Operador.Designacao : h.Circulacao.Operador.Abreviatura
+            }).ToListAsync(ct))
+            .Select(h => new HorarioDoPlano(h.Id, h.Codigo, h.CirculacaoId, h.ViagemId, h.Operador, h.LinhaId, h.Chegada, h.Partida, h.Calculada, h.TripId, dias[h.Id].ToHashSet()));
+        return new CruzamentoPlano(CruzamentoGtfs.CruzarPlano(metodologia, horarios, passagens), inicio, fim);
+    }
+
+    /// <summary>
+    /// Grava o trip_id nos horários do plano. Sem <paramref name="escolhidos"/>, em todos os que têm hora igual; com eles, só nesses
+    /// (os de hora diferente ou sem dias em comum, depois de avaliados). O cruzamento é refeito: o que mudou desde que a página
+    /// abriu não se aplica. As horas dos horários não mudam.
+    /// </summary>
+    public async Task<TripIdsAplicados> AplicarAsync(GtfsFeed feed, MetodologiaGtfs metodologia, PlanoOperacao plano,
+        IReadOnlyCollection<TripIdEscolhido>? escolhidos = null, CancellationToken ct = default)
+    {
+        var linhas = (await DoPlanoAsync(feed, metodologia, plano, ct)).Linhas.Where(l => l.Horario is not null && l.Gtfs is { TripId.Length: <= 100 });
+        linhas = escolhidos is null ? linhas.Where(l => l.Estado == EstadoCruzamento.Igual)
+            : linhas.Where(l => escolhidos.Contains(new TripIdEscolhido(l.Horario!.Id, l.Gtfs!.TripId)));
+        var encontradas = linhas.ToList();
+        var novos = encontradas.Where(l => !l.Aplicado).ToDictionary(l => l.Horario!.Id, l => l.Gtfs!.TripId);
+
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var horarios = await db.Horarios.Where(h => h.Circulacao!.PlanoOperacaoId == plano.Id && novos.Keys.Contains(h.Id)).ToListAsync(ct);
+        var substituidos = horarios.Count(h => h.TripId is not null);
+        // A origem fica como está: as importações continuam a atualizar o horário e mantêm o trip_id.
+        foreach (var h in horarios) h.TripId = novos[h.Id];
+        await db.SaveChangesAsync(ct);
+        await geracao.AtualizarVigenteAsync(horarios.Select(h => h.CirculacaoId).Distinct().ToList(), ct);
+        await tx.CommitAsync(ct);
+        return new TripIdsAplicados(horarios.Count, substituidos, escolhidos is null ? 0 : escolhidos.Distinct().Count() - encontradas.Count);
+    }
+
+    /// <summary>Cruza um feed (só o GTFS filtrado TIC) com as circulações do operador, ou do seu grupo, nesse dia.</summary>
+    public async Task<List<CruzamentoLinha>> DoFeedAsync(GtfsFeed feed, MetodologiaGtfs metodologia, DateOnly dia, CancellationToken ct = default)
+    {
+        var dados = await LerAsync(feed);
         var operadores = (await OperadoresAsync(ct)).Where(o => CodigoCirculacao.Metodologia(o) == metodologia).Select(o => o.Id).ToList();
         // Filtros globais: cada utilizador só vê as circulações do seu operador e as dos planos em vigor.
         var circulacoes = await db.CirculacaoDias.AsNoTracking()

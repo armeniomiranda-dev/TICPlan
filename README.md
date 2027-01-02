@@ -352,11 +352,15 @@ os `stop_id` definidos na ficha do operador (campo "Paragens do TIC no GTFS"); s
 `Gtfs:ParagensTicPorOmissao` do `appsettings.json` (RNE `100`, FlixBus `cd022a5c-…`, CP `94_2006`, STCP `TIC1-3`/`CMP1,2,5,6`,
 Metro `5703`). Os `stop_id` são os originais de cada feed, sem o sufixo de origem (`_S2JE`, `_5G5E`, …) que o GTFS_Agg acrescenta.
 
-**Cruzamento** (página do feed › Cruzar com circulações, e coluna "Circulação" no Tempo real): para já o GTFS não cria circulações,
+**Cruzamento** (página do feed › Cruzar com circulações, por plano de operação, e coluna "Circulação" no Tempo real): para já o GTFS não cria circulações,
 só serve para as cruzar, sempre com o GTFS filtrado TIC (`Gtfs:ImportarCirculacoes: true` volta a ativar a importação). O código da
 circulação sai do `trip_id`: FlixBus `1000-10-0900032027-PGA#LBO-00` → `1000TN10`; Rede Expressos (RNE e operadores do grupo)
-`101101-00602-8-0`, com `-` ou `:`, → `006-02`. Depois compara-se o `departure_time` no TIC com a partida ou a chegada da circulação
-nesse dia. As horas passam do `agency_timezone` (a FlixBus publica em UTC) para a hora de Lisboa.
+`101750:00801:63:0` → `008-01`; a linha vem do `bus_number` do `trips.txt` (coluna deles, fora do modelo GTFS). Depois compara-se o
+`departure_time` no TIC com a partida ou a chegada do horário, nos dias do ano do plano em que ambos se realizam. As horas passam do `agency_timezone` (a FlixBus publica em UTC) para a hora de Lisboa.
+
+**Aplicar** grava o `trip_id` nos horários do plano (`horarios.trip_id`): os de hora igual todos de uma vez; os de hora diferente ou sem
+dias em comum, só os que o Admin assinalar. As horas não mudam. Um horário guarda um só `trip_id`: quando o GTFS tem vários com o mesmo
+código (a FlixBus publica um por mês), fica o que se realiza à mesma hora em mais dias, e a página mostra quantos ficam de fora.
 
 ## Planos de operação (Dados › Planos de operação, só Admin)
 
