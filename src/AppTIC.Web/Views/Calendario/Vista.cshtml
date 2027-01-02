@@ -29,10 +29,16 @@
     }
     <span class="text-muted ms-auto">Passe o rato sobre um evento para ver o detalhe; clique para abrir a circulação.</span>
 </div>
+<div class="cal-estado small mb-2" role="status">
+    <span id="calCarregar" hidden><span class="spinner-border spinner-border-sm text-primary" aria-hidden="true"></span> A carregar chegadas e partidas…</span>
+    <span id="calVazio" class="text-muted" hidden>Sem chegadas nem partidas neste período, com os filtros escolhidos.</span>
+    <span id="calErro" class="text-danger" hidden>Não foi possível carregar as chegadas e partidas. <button type="button" class="btn btn-link btn-sm p-0 align-baseline" onclick="calendar.refetchEvents()">Tentar de novo</button></span>
+</div>
 <div id="calendario"></div>
 
 @section Head {
     <style>
+        .cal-estado { min-height: 1.5em; }
         .cal-cor { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: middle; }
         .cal-chip { display: inline-block; padding: 0 4px; border-radius: 3px; border: 1px solid #495057; font-size: .75rem; }
         .cal-chegada { background: #fff; color: #495057; }
@@ -48,8 +54,13 @@
     <script src="~/lib/fullcalendar/index.global.min.js"></script>
     <script src="~/lib/fullcalendar/locales/pt.global.min.js"></script>
     <script>
-        let calendar, titularId = null;
+        let calendar, titularId = null, ultimoPedido = 0;
         const vista = (() => { try { return localStorage.getItem('calendarioVista'); } catch { return null; } })();
+
+        // Estado dos dados: 'calCarregar', 'calVazio', 'calErro' ou null (há eventos).
+        function estado(id) {
+            for (const e of ['calCarregar', 'calVazio', 'calErro']) document.getElementById(e).hidden = e !== id;
+        }
 
         document.addEventListener('DOMContentLoaded', function () {
             calendar = new FullCalendar.Calendar(document.getElementById('calendario'), {
@@ -70,10 +81,16 @@
                 buttonText: { listDay: 'lista dia', listWeek: 'lista semana' },
                 events: function (info, success, failure) {
                     const tipos = (document.getElementById('verChegadas').checked ? 'C' : '') + (document.getElementById('verPartidas').checked ? 'P' : '');
-                    if (!tipos) { success([]); return; }
+                    // Ao mudar depressa de período ou filtro, só conta o último pedido.
+                    const pedido = ++ultimoPedido, mostrar = id => { if (pedido === ultimoPedido) estado(id); };
+                    if (!tipos) { mostrar('calVazio'); success([]); return; }
+                    mostrar('calCarregar');
                     const q = new URLSearchParams({ start: info.startStr.substring(0, 10), end: info.endStr.substring(0, 10), tipos });
                     if (titularId) q.set('titularId', titularId);
-                    fetch('@Url.Action("Eventos")?' + q).then(r => r.json()).then(success).catch(failure);
+                    fetch('@Url.Action("Eventos")?' + q)
+                        .then(r => { if (!r.ok) throw new Error(r.statusText || r.status); return r.json(); })
+                        .then(eventos => { mostrar(eventos.length ? null : 'calVazio'); success(eventos); })
+                        .catch(erro => { mostrar('calErro'); failure(erro); });
                 },
                 eventDidMount: function (info) {
                     const p = info.event.extendedProps;

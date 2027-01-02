@@ -157,24 +157,28 @@ public class CalendarioController(ApplicationDbContext db, CalendarioService cal
             query = query.Where(d => operadores.Contains(d.Circulacao!.OperadorId));
         }
 
-        var dias = await query.Select(d => new
+        // Dias e horários em consultas separadas: numa só, os filtros globais da circulação e do horário repetem-se e o PostgreSQL
+        // estima 1 linha, escolhe ciclos encadeados (todas as circulações × todos os horários) e demora 10 segundos ou mais.
+        var dias = await query.Select(d => new { d.Data, d.HorarioId }).ToListAsync();
+        var horarios = await db.Horarios.Where(h => query.Any(d => d.HorarioId == h.Id)).Select(h => new
         {
-            d.Data,
-            d.CirculacaoId,
-            d.Circulacao!.ViagemId,
-            d.Circulacao.LinhaId,
-            d.Circulacao.DesignacaoLinha,
-            d.Circulacao.OperadorId,
-            Operador = d.Circulacao.Operador!.Abreviatura ?? d.Circulacao.Operador.Designacao,
-            Origem = d.Circulacao.Origem!.Nome,
-            Destino = d.Circulacao.Destino!.Nome,
-            d.Horario!.Chegada,
-            d.Horario.Partida,
-            d.Horario.Calculada
-        }).ToListAsync();
+            h.Id,
+            h.CirculacaoId,
+            h.Circulacao!.ViagemId,
+            h.Circulacao.LinhaId,
+            h.Circulacao.DesignacaoLinha,
+            h.Circulacao.OperadorId,
+            Operador = h.Circulacao.Operador!.Abreviatura ?? h.Circulacao.Operador.Designacao,
+            Origem = h.Circulacao.Origem!.Nome,
+            Destino = h.Circulacao.Destino!.Nome,
+            h.Chegada,
+            h.Partida,
+            h.Calculada
+        }).ToDictionaryAsync(h => h.Id);
 
-        var eventos = dias.SelectMany(d =>
+        var eventos = dias.Where(d => horarios.ContainsKey(d.HorarioId)).SelectMany(dia =>
         {
+            var d = horarios[dia.HorarioId];
             var titular = titulares.GetValueOrDefault(d.OperadorId);
             var lista = new List<object>();
             void Evento(string tipo, DateOnly data, TimeOnly hora)
@@ -183,7 +187,7 @@ public class CalendarioController(ApplicationDbContext db, CalendarioService cal
                 var cor = titular?.Cor ?? CoresOperador.PorOmissao(d.OperadorId);
                 lista.Add(new
                 {
-                    id = $"{d.CirculacaoId}-{d.Data:yyyyMMdd}-{tipo}",
+                    id = $"{d.CirculacaoId}-{dia.Data:yyyyMMdd}-{tipo}",
                     title = $"{(tipo == "C" ? "↓" : "↑")} {titular?.Nome ?? d.Operador} {d.LinhaId}",
                     start = data.ToDateTime(hora).ToString("yyyy-MM-ddTHH:mm"),
                     url = Url.Action("Details", "Circulacoes", new { id = d.CirculacaoId }),
@@ -205,8 +209,8 @@ public class CalendarioController(ApplicationDbContext db, CalendarioService cal
                 });
             }
             // As horas calculadas (a linha inicia ou termina no TIC) não são chegadas nem partidas.
-            if (d.Calculada != HoraCalculada.Chegada && d.Chegada is { } c) Evento("C", d.Data, c);
-            if (d.Calculada != HoraCalculada.Partida && d.Partida is { } p) Evento("P", d.Calculada != HoraCalculada.Chegada && d.Chegada is { } c2 && p < c2 ? d.Data.AddDays(1) : d.Data, p);
+            if (d.Calculada != HoraCalculada.Chegada && d.Chegada is { } c) Evento("C", dia.Data, c);
+            if (d.Calculada != HoraCalculada.Partida && d.Partida is { } p) Evento("P", d.Calculada != HoraCalculada.Chegada && d.Chegada is { } c2 && p < c2 ? dia.Data.AddDays(1) : dia.Data, p);
             return lista;
         });
         return Json(eventos);
