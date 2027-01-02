@@ -86,7 +86,8 @@ public sealed record EsquemaEncaixe(ModoEncaixe Modo, IReadOnlyList<CategoriaCai
 
 /// <summary>
 /// Autocarro a encaixar: horas pedidas (minutos desde a meia-noite; uma delas pode faltar), permanência quando falta uma
-/// das horas, zona de cais (só no esquema por região), janela de procura (± minutos) e passo entre horários candidatos.
+/// das horas, zona de cais (só no esquema por região), janela de procura (± minutos) e passo dos horários candidatos:
+/// a chegada sugerida (ou a partida, quando não há chegada) é múltipla do passo no relógio (:00, :15, :30, :45) e a permanência mantém-se.
 /// Margem: minutos livres exigidos antes e depois no cais. CapacidadePorta: veículos por minuto na entrada e na saída (0 = sem limite).
 /// </summary>
 public record NovoAutocarroEncaixe(
@@ -95,12 +96,11 @@ public record NovoAutocarroEncaixe(
     int PermanenciaMinutos,
     ZonaCais Zona,
     int JanelaMinutos = 120,
-    int PassoMinutos = 5,
+    int PassoMinutos = 15,
     CriterioEncaixe Criterio = CriterioEncaixe.MaisProximo,
     int MargemMinutos = 0,
     int CapacidadePorta = 3,
-    int MaxSugestoes = 5,
-    int IntervaloSugestoesMinutos = 10);
+    int MaxSugestoes = 5);
 
 public enum VeredictoEncaixe
 {
@@ -148,7 +148,7 @@ public record ResultadoEncaixe(
 /// <item>Os dias com as mesmas circulações às mesmas horas formam um padrão: cada padrão é planeado e avaliado uma só vez.</item>
 /// <item>O plano de cada padrão é o planeamento otimizado do dia (<see cref="ICaisService.PlanearDia(PlaneamentoPedido)"/>)
 ///       no esquema de zonamento escolhido (livre, por região ou por permanência), com os cais congelados.</item>
-/// <item>Níveis A e B (plano congelado): varre a janela, de passo em passo; um horário serve se, em todos os dias,
+/// <item>Níveis A e B (plano congelado): varre na janela as horas múltiplas do passo (e a hora pedida); um horário serve se, em todos os dias,
 ///       houver um cais possível para a categoria livre em [início − margem, fim + margem) e a entrada e a saída tiverem
 ///       capacidade nesse minuto. A hora é a mesma em todos os dias; o cais pode mudar de dia para dia.</item>
 /// <item>Nível C (só se A e B falharem): CP-SAT em que as outras circulações podem mudar de cais, nunca de hora,
@@ -204,8 +204,9 @@ public static class EncaixeHorario
 
         var passo = Math.Max(1, novo.PassoMinutos);
         var janela = Math.Max(0, novo.JanelaMinutos);
-        var deslocamentos = Enumerable.Range(0, 2 * (janela / passo) + 1).Select(i => -(janela / passo) * passo + i * passo).ToList();
-        if (!deslocamentos.Contains(0)) deslocamentos.Add(0);
+        // Horas de relógio múltiplas do passo dentro da janela; a hora pedida (0) avalia-se sempre, mesmo fora do passo.
+        var referencia = novo.ChegadaMinutos ?? novo.PartidaMinutos!.Value;
+        var deslocamentos = Enumerable.Range(-janela, 2 * janela + 1).Where(d => d == 0 || (referencia + d) % passo == 0).ToList();
         var ordenados = Ordenar(deslocamentos, novo.Criterio);
 
         // Níveis A e B: plano congelado, cada horário candidato.
@@ -284,18 +285,9 @@ public static class EncaixeHorario
         ? deslocamentos.Order().ToList()
         : deslocamentos.OrderBy(Math.Abs).ThenBy(d => d).ToList();
 
-    /// <summary>Até MaxSugestoes horários, afastados entre si pelo menos IntervaloSugestoesMinutos, pela ordem dada.</summary>
-    private static List<SugestaoEncaixe> Escolher(IEnumerable<SugestaoEncaixe> sugestoes, NovoAutocarroEncaixe novo)
-    {
-        var escolhidas = new List<SugestaoEncaixe>();
-        foreach (var s in sugestoes)
-        {
-            if (escolhidas.Any(e => Math.Abs(e.DeslocamentoMinutos - s.DeslocamentoMinutos) < novo.IntervaloSugestoesMinutos)) continue;
-            escolhidas.Add(s);
-            if (escolhidas.Count >= novo.MaxSugestoes) break;
-        }
-        return escolhidas;
-    }
+    /// <summary>Até MaxSugestoes horários, pela ordem dada.</summary>
+    private static List<SugestaoEncaixe> Escolher(IEnumerable<SugestaoEncaixe> sugestoes, NovoAutocarroEncaixe novo) =>
+        sugestoes.Take(novo.MaxSugestoes).ToList();
 
     /// <summary>Atribui a categoria do esquema a cada ocupação e junta os dias com as mesmas ocupações.</summary>
     private static List<Padrao> Agrupar(IReadOnlyList<DiaEncaixe> dias, EsquemaEncaixe esquema)

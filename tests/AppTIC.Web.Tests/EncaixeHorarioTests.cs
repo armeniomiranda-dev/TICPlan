@@ -41,16 +41,16 @@ public class EncaixeHorarioTests
     [Fact]
     public void ZonaEReservaLotadasSugereOPrimeiroHorarioLivre()
     {
-        // 10:00–10:30 sem cais para Lisboa: o mais próximo de 10:00–10:20 é 09:40–10:00 (−20), antes de 10:30 (+30).
+        // 10:00–10:30 sem cais para Lisboa: de 15 em 15 min, 09:45–10:05 ainda apanha a lotação; serve 09:30–09:50 (−30).
         var r = EncaixeHorario.Avaliar([new DiaEncaixe(Dia, LisboaLotada(600, 630))], Novo(600, 620), Cais, Config);
 
         Assert.Equal(VeredictoEncaixe.CabeNoutraHora, r.Veredicto);
         Assert.False(r.Pedido!.CabeTodos);
         var melhor = r.Sugestoes[0];
         Assert.True(melhor.CabeTodos);
-        Assert.Equal(-20, melhor.DeslocamentoMinutos);
-        Assert.Equal("09:40", melhor.Chegada);
-        Assert.Equal("10:00", melhor.Partida);
+        Assert.Equal(-30, melhor.DeslocamentoMinutos);
+        Assert.Equal("09:30", melhor.Chegada);
+        Assert.Equal("09:50", melhor.Partida);
         Assert.Contains(r.Sugestoes, x => x.DeslocamentoMinutos == 30);
         Assert.Single(r.Bloqueios);
         Assert.Contains("ocupados", r.Bloqueios[0].Motivo);
@@ -73,13 +73,37 @@ public class EncaixeHorarioTests
         var r = EncaixeHorario.Avaliar([new DiaEncaixe(Dia, [])], Novo(600, 620), Cais, Config);
 
         var deslocamentos = r.Sugestoes.Select(s => s.DeslocamentoMinutos).Order().ToList();
-        Assert.True(deslocamentos.Zip(deslocamentos.Skip(1)).All(p => p.Second - p.First >= 10));
+        Assert.True(deslocamentos.Zip(deslocamentos.Skip(1)).All(p => p.Second - p.First >= 15));
+    }
+
+    [Theory]
+    [InlineData(607, 627, CriterioEncaixe.MaisProximo)]
+    [InlineData(607, 627, CriterioEncaixe.MaisCedo)]
+    [InlineData(607, null, CriterioEncaixe.MaisProximo)]
+    [InlineData(null, 607, CriterioEncaixe.MaisProximo)]
+    [InlineData(7, 27, CriterioEncaixe.MaisProximo)]
+    public void SugestoesSaoEmMultiplosDe15Minutos(int? chegada, int? partida, CriterioEncaixe criterio)
+    {
+        // Pedido a uma hora "quebrada" e lotada: as alternativas são às :00, :15, :30 ou :45, dentro da janela.
+        var hora = (chegada ?? partida)!.Value;
+        var r = EncaixeHorario.Avaliar([new DiaEncaixe(Dia, LisboaLotada(hora - 5, hora + 5))],
+            new NovoAutocarroEncaixe(chegada, partida, 10, ZonaCais.Lisboa, 60, Criterio: criterio, CapacidadePorta: 0), Cais, Config);
+
+        Assert.Equal(VeredictoEncaixe.CabeNoutraHora, r.Veredicto);
+        Assert.NotEmpty(r.Sugestoes);
+        Assert.All(r.Sugestoes, s =>
+        {
+            Assert.Equal(0, (s.ChegadaMinutos ?? s.PartidaMinutos)!.Value % 15);
+            Assert.True(s.CabeTodos);
+            Assert.InRange(s.DeslocamentoMinutos, -60, 60);
+            if (chegada is not null && partida is not null) Assert.Equal(20, s.PartidaMinutos - s.ChegadaMinutos);
+        });
     }
 
     [Fact]
     public void AHoraTemDeServirTodosOsDias()
     {
-        // Segunda livre; terça lotada das 10:00 às 10:30 → 10:00 não serve; 09:40 serve os dois dias.
+        // Segunda livre; terça lotada das 10:00 às 10:30 → 10:00 não serve; 09:30 serve os dois dias.
         var segunda = new DiaEncaixe(Dia, []);
         var terca = new DiaEncaixe(Dia.AddDays(1), LisboaLotada(600, 630));
         var r = EncaixeHorario.Avaliar([segunda, terca], Novo(600, 620), Cais, Config);
@@ -87,7 +111,7 @@ public class EncaixeHorarioTests
         Assert.Equal(VeredictoEncaixe.CabeNoutraHora, r.Veredicto);
         Assert.Equal(1, r.Pedido!.DiasQueCabem);
         Assert.Equal([terca.Data], r.Pedido.DiasSemLugar);
-        Assert.Equal(-20, r.Sugestoes[0].DeslocamentoMinutos);
+        Assert.Equal(-30, r.Sugestoes[0].DeslocamentoMinutos);
         Assert.Equal(2, r.Sugestoes[0].DiasQueCabem);
     }
 
