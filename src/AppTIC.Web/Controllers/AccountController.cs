@@ -10,6 +10,7 @@ namespace AppTIC.Web.Controllers;
 public class AccountController(
     SignInManager<ApplicationUser> signInManager,
     UserManager<ApplicationUser> userManager,
+    MfaEmail mfa,
     IActivityLog log) : Controller
 {
     [AllowAnonymous]
@@ -28,12 +29,9 @@ public class AccountController(
         }
 
         var result = await signInManager.PasswordSignInAsync(user, model.Password, model.RememberMe, lockoutOnFailure: true);
-        if (result.Succeeded)
-        {
-            await log.LogAsync(CategoriaRegisto.Sessao, "Login", "Sessão iniciada.", ownerId: user.Id, userName: user.UserName);
-            // "~/" = raiz da aplicação (no IIS, /TICPlanner/), não a raiz do site.
-            return LocalRedirect(Url.IsLocalUrl(model.ReturnUrl) ? model.ReturnUrl! : Url.Content("~/"));
-        }
+        if (result.Succeeded) return await SessaoIniciadaAsync(user, model.ReturnUrl);
+        // Palavra-passe certa e Mfa:Ativo: falta o código enviado por email.
+        if (result.RequiresTwoFactor) return await EnviarCodigoAsync(user, model.RememberMe, model.ReturnUrl);
 
         await log.LogAsync(CategoriaRegisto.Sessao, "Login falhado",
             result.IsLockedOut ? "Conta bloqueada temporariamente após várias tentativas falhadas." : "Palavra-passe errada.",
@@ -42,6 +40,70 @@ public class AccountController(
             ? "Conta bloqueada temporariamente. Tente novamente dentro de 15 minutos."
             : "Email ou palavra-passe inválidos.");
         return View(model);
+    }
+
+    [AllowAnonymous]
+    public async Task<IActionResult> Codigo(bool rememberMe = false, string? returnUrl = null)
+    {
+        if (await signInManager.GetTwoFactorAuthenticationUserAsync() is not { Ativo: true } user) return CodigoExpirado(returnUrl);
+        return CodigoView(user, new CodigoViewModel { RememberMe = rememberMe, ReturnUrl = returnUrl });
+    }
+
+    [AllowAnonymous, HttpPost, ValidateAntiForgeryToken]
+    public async Task<IActionResult> Codigo(CodigoViewModel model)
+    {
+        if (await signInManager.GetTwoFactorAuthenticationUserAsync() is not { Ativo: true } user) return CodigoExpirado(model.ReturnUrl);
+        if (!ModelState.IsValid) return CodigoView(user, model);
+
+        var codigo = model.Codigo.Replace(" ", "");
+        var result = await signInManager.TwoFactorSignInAsync(TokenOptions.DefaultEmailProvider, codigo, model.RememberMe, rememberClient: false);
+        if (result.Succeeded) return await SessaoIniciadaAsync(user, model.ReturnUrl);
+
+        // Os códigos errados contam para o bloqueio da conta, como as palavras-passe erradas.
+        await log.LogAsync(CategoriaRegisto.Sessao, "Login falhado",
+            result.IsLockedOut ? "Conta bloqueada temporariamente após várias tentativas falhadas." : "Código de verificação errado ou expirado.",
+            NivelRegisto.Aviso, ownerId: user.Id, userName: user.UserName);
+        ModelState.AddModelError(string.Empty, result.IsLockedOut
+            ? "Conta bloqueada temporariamente. Tente novamente dentro de 15 minutos."
+            : "Código errado ou expirado.");
+        return CodigoView(user, model);
+    }
+
+    [AllowAnonymous, HttpPost, ValidateAntiForgeryToken]
+    public async Task<IActionResult> ReenviarCodigo(bool rememberMe = false, string? returnUrl = null)
+    {
+        if (await signInManager.GetTwoFactorAuthenticationUserAsync() is not { Ativo: true } user) return CodigoExpirado(returnUrl);
+        return await EnviarCodigoAsync(user, rememberMe, returnUrl);
+    }
+
+    private async Task<IActionResult> SessaoIniciadaAsync(ApplicationUser user, string? returnUrl)
+    {
+        await log.LogAsync(CategoriaRegisto.Sessao, "Login", "Sessão iniciada.", ownerId: user.Id, userName: user.UserName);
+        // "~/" = raiz da aplicação (no IIS, /TICPlanner/), não a raiz do site.
+        return LocalRedirect(Url.IsLocalUrl(returnUrl) ? returnUrl! : Url.Content("~/"));
+    }
+
+    private async Task<IActionResult> EnviarCodigoAsync(ApplicationUser user, bool rememberMe, string? returnUrl)
+    {
+        switch (await mfa.EnviarAsync(user, HttpContext.RequestAborted))
+        {
+            case EnvioCodigo.Enviado: TempData["Ok"] = "Código enviado por email."; break;
+            case EnvioCodigo.EnviadoHaPouco: TempData["Ok"] = "Já foi enviado um código há menos de um minuto. Verifique o email (e a pasta de spam)."; break;
+            default: TempData["Erro"] = "Não foi possível enviar o código por email. Tente reenviar dentro de momentos."; break;
+        }
+        return RedirectToAction(nameof(Codigo), new { rememberMe, returnUrl });
+    }
+
+    private ViewResult CodigoView(ApplicationUser user, CodigoViewModel model)
+    {
+        ViewData["EmailOculto"] = MfaEmail.Ocultar(user.Email);
+        return View(nameof(Codigo), model);
+    }
+
+    private RedirectToActionResult CodigoExpirado(string? returnUrl)
+    {
+        TempData["Erro"] = "O tempo para introduzir o código terminou. Inicie sessão novamente.";
+        return RedirectToAction(nameof(Login), new { returnUrl });
     }
 
     [HttpPost, ValidateAntiForgeryToken]

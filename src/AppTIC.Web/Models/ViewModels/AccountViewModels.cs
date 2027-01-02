@@ -16,6 +16,17 @@ public class LoginViewModel
     public string? ReturnUrl { get; set; }
 }
 
+/// <summary>Segundo passo do login: código enviado por email.</summary>
+public class CodigoViewModel
+{
+    [Required(ErrorMessage = "Indique o código."), Display(Name = "Código de verificação")]
+    public string Codigo { get; set; } = string.Empty;
+
+    public bool RememberMe { get; set; }
+
+    public string? ReturnUrl { get; set; }
+}
+
 public class AlterarPasswordViewModel
 {
     [Required, DataType(DataType.Password), Display(Name = "Palavra-passe atual")]

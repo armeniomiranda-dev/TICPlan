@@ -261,6 +261,39 @@ Os filtros globais estão no `ApplicationDbContext`; o operador do utilizador va
 (`AppClaimsPrincipalFactory`). Mudar o operador ou o perfil de um utilizador termina as sessões abertas dele.
 O `SaveChanges` continua a impedir alterar registos de outro login a quem não é Admin. Não há registo público.
 
+### Verificação em dois passos (MFA por email)
+
+Opcional e desligada por omissão (`Mfa:Ativo` = `false`). Ligada, aplica-se a **todos** os utilizadores: depois da palavra-passe é
+pedido um código de 6 algarismos enviado para o email do login, válido durante pelo menos 5 minutos. Só se envia um código por minuto,
+e os códigos errados contam para o bloqueio da conta (5 tentativas, 15 minutos). Não precisa de migração e não afeta a API dos operadores.
+
+Antes de ligar, confirme que o envio de email funciona (secção `Email`, a mesma dos alertas) e que o email de cada utilizador,
+sobretudo o dos Admin, existe e recebe correio: os `@apptic.local` de teste não recebem. Com `Mfa:Ativo` e sem `Email:Servidor` e
+`Email:Remetente` a aplicação não arranca.
+
+Para ligar em produção, no PowerShell do servidor como administrador (as variáveis `Email__*` só se ainda não existirem;
+se o servidor SMTP não pedir autenticação, omitir `Email__Utilizador` e `Email__Password`):
+
+```powershell
+$valores = [ordered]@{
+  'Email__Servidor' = '<servidor SMTP>'; 'Email__Remetente' = '<remetente>'
+  'Email__Utilizador' = '<utilizador>'; 'Email__Password' = '<palavra-passe>'
+  'Mfa__Ativo' = 'true'
+}
+foreach ($v in $valores.GetEnumerator()) {
+  & "$env:windir\system32\inetsrv\appcmd.exe" set config -section:system.applicationHost/applicationPools "/+[name='AppTIC'].environmentVariables.[name='$($v.Key)',value='$($v.Value)']" /commit:apphost
+}
+& "$env:windir\system32\inetsrv\appcmd.exe" recycle apppool AppTIC
+```
+
+Configurar o `Email` liga também o envio dos alertas aos Admin. Para desligar o MFA (por exemplo, se o servidor de email falhar e
+ninguém conseguir entrar), retirar a variável e reciclar:
+
+```powershell
+& "$env:windir\system32\inetsrv\appcmd.exe" set config -section:system.applicationHost/applicationPools "/-[name='AppTIC'].environmentVariables.[name='Mfa__Ativo']" /commit:apphost
+& "$env:windir\system32\inetsrv\appcmd.exe" recycle apppool AppTIC
+```
+
 ## Arrancar em desenvolvimento
 
 ```bash
@@ -286,6 +319,7 @@ Configuração (`appsettings.json` ou variáveis de ambiente, ex. `ConnectionStr
 - `Seed:AdminEmail`, `Seed:AdminPassword` – primeiro Admin (só é criado se não existir)
 - `Syncfusion:LicenseKey` – chave de licença Syncfusion (sem ela aparece o aviso de versão de avaliação); não fica no repositório: em desenvolvimento usa user-secrets (`dotnet user-secrets set "Syncfusion:LicenseKey" "<chave>" -p src/AppTIC.Web`), no servidor a variável de ambiente `Syncfusion__LicenseKey` (ver instalação no IIS); `Syncfusion:Version` deve coincidir com o pacote NuGet
 - `Transito:ApiKey` – chave da TomTom Traffic API para o trânsito no mapa do Tempo real (sem ela o trânsito fica desligado); não fica no repositório: em desenvolvimento usa user-secrets (`dotnet user-secrets set "Transito:ApiKey" "<chave>" -p src/AppTIC.Web`), no servidor a variável de ambiente `Transito__ApiKey` (como as outras chaves, na instalação no IIS)
+- `Mfa:Ativo` – pede no login um código enviado por email (false por omissão, ver [Verificação em dois passos](#verificação-em-dois-passos-mfa-por-email))
 - `Gtfs:StoragePath` – pasta dos .zip (por omissão `App_Data/gtfs`, um subdiretório por login); `Gtfs:MaxUploadBytes`
 - `Database:MigrateOnStartup` – aplica migrações no arranque (true por omissão)
 
