@@ -7,7 +7,7 @@
 <div class="page-header"><h1>Clientes da API dos operadores</h1></div>
 <p class="text-body-secondary small">
     OAuth 2, <em>client credentials</em>. Cada cliente age em nome de um utilizador do operador e só vê as circulações desse operador (ou grupo).
-    Endereço do token: <code>@token</code>
+    Endereço do token: <code>@token</code> · <a href="#documentacao">Documentação dos métodos</a>
 </p>
 
 @if (ViewBag.Segredo is string segredo)
@@ -40,7 +40,7 @@
     </div>
 </div>
 
-<div class="table-responsive">
+<div class="table-responsive position-relative">
     <table class="table table-sm align-middle">
         <thead class="table-light"><tr><th scope="col">Nome</th><th scope="col">client_id</th><th scope="col">Operador</th><th scope="col">Utilizador</th><th scope="col">Criado em</th><th scope="col">Estado</th><th scope="col"><span class="visually-hidden">Ações</span></th></tr></thead>
         <tbody>
@@ -71,3 +71,5 @@
         </tbody>
     </table>
 </div>
+
+<partial name="_ApiDocumentacao" />

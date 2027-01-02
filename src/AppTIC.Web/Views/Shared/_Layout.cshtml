@@ -55,7 +55,7 @@
                             }
                             @{
                                 var menuPlaneamento = new[] { "Paragens", "Circulacoes", "Calendario", "Feriados", "PlanosOperacao", "Pedidos", "MatriculasD1", "Declaracoes", "NumeracaoIdTic" }.Any(c => Active(c) != "");
-                                var menuDados = new[] { "Exportacao", "GtfsFeeds", "Importacoes" }.Any(c => Active(c) != "");
+                                var menuDados = new[] { "Exportacao", "GtfsFeeds", "Importacoes", "ApiDocumentacao" }.Any(c => Active(c) != "");
                             }
                             <li class="nav-item dropdown">
                                 <a class="nav-link dropdown-toggle text-nowrap @(menuPlaneamento ? "active" : "")" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false"><i class="bi bi-bus-front"></i> Planeamento</a>
@@ -104,6 +104,10 @@
                                     @if (isAdmin)
                                     {
                                         <li><a class="dropdown-item @Active("Importacoes")" asp-controller="Importacoes" asp-action="Index"><i class="bi bi-box-arrow-in-down"></i> Importações</a></li>
+                                    }
+                                    else
+                                    {
+                                        <li><a class="dropdown-item @Active("ApiDocumentacao")" asp-controller="ApiDocumentacao" asp-action="Index"><i class="bi bi-book"></i> Documentação da API</a></li>
                                     }
                                 </ul>
                             </li>

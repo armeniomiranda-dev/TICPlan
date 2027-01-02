@@ -1,0 +1,227 @@
+@* Documentação da API dos operadores (Api/ApiOperador.cs). Ao mudar um endpoint, mude também aqui e no README. *@
+@inject IConfiguration Config
+@functions {
+    record Campo(string Nome, string Tipo, bool Obrigatorio, string Descricao);
+    record Resposta(string Codigo, string Descricao);
+    record Metodo(string Id, string Verbo, string Caminho, string Titulo, string[] Descricao, Campo[] Campos, string? Pedido, string Exemplo, Resposta[] Respostas);
+}
+@{
+    var raiz = $"{Context.Request.Scheme}://{Context.Request.Host}{Context.Request.PathBase}";
+    var caminhoToken = AppTIC.Web.Api.ApiOperador.CaminhoToken;
+    var minutos = Config.GetValue("Operacao:AntecedenciaMatriculasMinutos", 30);
+    var hoje = DateOnly.FromDateTime(DateTime.Now);
+    var amanha = hoje.AddDays(1).ToString("yyyy-MM-dd");
+    var agora = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
+    var limite = hoje.AddDays(1).ToDateTime(new TimeOnly(10, 0)).AddMinutes(-minutos).ToString("yyyy-MM-dd'T'HH:mm:ss");
+
+    Campo[] camposDias =
+    [
+        new("Viagem", "texto", false, "ID de viagem da circulação. É preciso indicar Viagem ou IdTic."),
+        new("IdTic", "texto", false, "ID TIC da circulação. Indique os dois se um só corresponder a mais do que uma circulação."),
+        new("Datas", "lista de datas", true, "De amanhã ao fim do ano seguinte, todas do mesmo ano. No máximo 366."),
+        new("Horario", "texto", false, "Código do horário (H1, H2, …). Só é preciso se a circulação tiver vários horários."),
+        new("Motivo", "texto", false, "Aparece ao Admin no pedido e no alerta. Até 1000 caracteres.")
+    ];
+    string PedidoDias(string motivo) => $$"""
+        {
+          "Viagem": "V1",
+          "Datas": ["{{amanha}}"],
+          "Horario": "H1",
+          "Motivo": "{{motivo}}"
+        }
+        """;
+    var exemploDias = $$"""
+        {
+          "PedidoId": 125,
+          "Estado": "Pendente",
+          "Horario": "H1",
+          "Datas": ["{{amanha}}"],
+          "Mensagem": "Pedido registado. O plano só muda depois de aceite pela gestão do TIC."
+        }
+        """;
+    Resposta[] RespostasDias(string dia) =>
+    [
+        new("202", "Pedido criado, à espera de resposta. Guarde o PedidoId para consultar o estado."),
+        new("422", $"Nada foi gravado. Erros traz os motivos, por exemplo: {dia}, a data já está noutro pedido pendente ou a circulação não é deste operador.")
+    ];
+
+    Metodo[] metodos =
+    [
+        new("consultar-matriculas", "GET", "/api/v1/matriculas", "Consultar os serviços e as matrículas de um dia",
+            ["Devolve os serviços do operador que se realizam no dia, com a hora de entrada e de saída do terminal, as matrículas atuais e até quando se podem alterar.",
+             "As matrículas geradas na simulação de operação não aparecem."],
+            [new("data", "data, no endereço", false, "Dia a consultar, por exemplo ?data=" + amanha + ". Por omissão, amanhã.")],
+            null,
+            $$"""
+            {
+              "Data": "{{amanha}}",
+              "Servicos": [
+                {
+                  "Viagem": "V1",
+                  "IdTic": "8001",
+                  "Operador": "OPA",
+                  "Origem": "Porto",
+                  "Destino": "Lisboa",
+                  "Entrada": "{{amanha}}T10:00:00",
+                  "Saida": "{{amanha}}T10:30:00",
+                  "AlteravelAte": "{{limite}}",
+                  "Alteravel": true,
+                  "Matricula": "AA00BB",
+                  "Desdobramentos": ["CC11DD"]
+                }
+              ]
+            }
+            """,
+            [new("200", "Serviços do dia. A lista vem vazia se não houver nenhum.")]),
+
+        new("enviar-matriculas", "POST", "/api/v1/matriculas", "Indicar as matrículas dos serviços de um dia",
+            [$"Cada dia abre na véspera e cada serviço pode ser alterado até {minutos} minutos antes da entrada planeada no terminal.",
+             "O que se envia substitui as matrículas que o serviço tinha: se não enviar Desdobramentos, os que existirem são retirados. Os serviços que não vão no pedido ficam como estão.",
+             "Desdobramentos são as viaturas extra do mesmo serviço. Na exportação, o serviço repete-se, uma linha por matrícula.",
+             "Cada serviço é aceite ou rejeitado por si. Veja sempre o Estado de cada um: Aplicado, SemAlteracao ou Rejeitado (com o Motivo). Os Avisos não impedem a gravação."],
+            [new("Data", "data", true, "Dia dos serviços."),
+             new("Servicos", "lista", true, "De 1 a 2000 serviços."),
+             new("Servicos[].Viagem", "texto", false, "ID de viagem. É preciso indicar Viagem ou IdTic."),
+             new("Servicos[].IdTic", "texto", false, "ID TIC do serviço."),
+             new("Servicos[].Matricula", "texto", true, "Viatura principal, com ou sem traços (4 a 15 caracteres)."),
+             new("Servicos[].Desdobramentos", "lista de textos", false, "Matrículas das viaturas extra, sem repetir a principal.")],
+            $$"""
+            {
+              "Data": "{{amanha}}",
+              "Servicos": [
+                { "Viagem": "V1", "Matricula": "AA-00-BB", "Desdobramentos": ["CC-11-DD"] },
+                { "IdTic": "8002", "Matricula": "EE-22-FF" }
+              ]
+            }
+            """,
+            $$"""
+            {
+              "Data": "{{amanha}}",
+              "Aplicados": 1,
+              "SemAlteracao": 0,
+              "Rejeitados": 1,
+              "Servicos": [
+                {
+                  "Viagem": "V1",
+                  "IdTic": "8001",
+                  "Estado": "Aplicado",
+                  "Motivo": null,
+                  "AlteravelAte": "{{limite}}",
+                  "Matricula": "AA00BB",
+                  "Desdobramentos": ["CC11DD"],
+                  "Avisos": ["CC11DD não consta da frota registada no TIC"]
+                },
+                {
+                  "Viagem": null,
+                  "IdTic": "8002",
+                  "Estado": "Rejeitado",
+                  "Motivo": "O serviço não se realiza neste dia ou não é deste operador.",
+                  "AlteravelAte": null,
+                  "Matricula": null,
+                  "Desdobramentos": [],
+                  "Avisos": []
+                }
+              ]
+            }
+            """,
+            [new("200", "Pelo menos um serviço foi aceite. Pode haver outros rejeitados."),
+             new("400", "Falta a Data ou a lista de serviços, ou há mais de 2000."),
+             new("409", "O dia ainda não abriu, ou outro pedido alterou as matrículas ao mesmo tempo (nesse caso, envie de novo). Nada foi gravado."),
+             new("422", "Todos os serviços foram rejeitados. A resposta tem o mesmo formato, com os motivos.")]),
+
+        new("adicionar-dias", "POST", "/api/v1/circulacoes/dias/adicionar", "Pedir para adicionar dias a uma circulação",
+            ["Cria um pedido de alteração de dias e avisa o Admin com um alerta. O plano só muda quando o Admin aceita.",
+             "Se alguma data não for válida, o pedido não é criado."],
+            camposDias, PedidoDias("Reforço"), exemploDias, RespostasDias("a circulação já se realiza nesse dia")),
+
+        new("retirar-dias", "POST", "/api/v1/circulacoes/dias/retirar", "Pedir para retirar dias a uma circulação",
+            ["Igual ao anterior, para a circulação deixar de se realizar nos dias indicados.",
+             "As datas têm de ser todas do mesmo horário: envie um pedido por horário."],
+            camposDias, PedidoDias("Supressão"), exemploDias, RespostasDias("a circulação não se realiza nesse dia")),
+
+        new("consultar-pedido", "GET", "/api/v1/pedidos/{id}", "Consultar o estado de um pedido",
+            ["Diz se o pedido de dias ainda está Pendente ou se já foi Aceite ou Rejeitado, com a resposta do Admin. Aplicado indica se a alteração já foi feita no plano."],
+            [new("id", "número, no endereço", true, "O PedidoId recebido ao criar o pedido.")],
+            null,
+            $$"""
+            {
+              "PedidoId": 125,
+              "Estado": "Aceite",
+              "Aplicado": true,
+              "Resposta": "Confirmado.",
+              "CriadoEm": "{{agora}}",
+              "RespondidoEm": "{{agora}}"
+            }
+            """,
+            [new("200", "Estado do pedido."), new("404", "O pedido não existe ou não é deste operador.")])
+    ];
+}
+<section id="documentacao" class="mt-4">
+    <h2 class="h5"><i class="bi bi-book"></i> Documentação</h2>
+
+    <div class="card mb-3">
+        <div class="card-body small">
+            <h3 class="h6">1. Obter o token</h3>
+            <p class="mb-2">Envie o <code>client_id</code> e o <code>client_secret</code> para <code>@caminhoToken</code>. O token dura 1 hora: reutilize-o e peça outro quando expirar.</p>
+            <pre class="bg-body-tertiary border rounded p-2 mb-2"><code>curl -d grant_type=client_credentials -d client_id=CLIENT_ID --data-urlencode client_secret=CLIENT_SECRET @(raiz + caminhoToken)</code></pre>
+            <pre class="bg-body-tertiary border rounded p-2"><code>{ "access_token": "TOKEN", "token_type": "Bearer", "expires_in": 3599 }</code></pre>
+
+            <h3 class="h6 mt-3">2. Chamar os métodos</h3>
+            <p class="mb-2">Envie o token no cabeçalho <code>Authorization</code> de cada pedido:</p>
+            <pre class="bg-body-tertiary border rounded p-2"><code>curl -H "Authorization: Bearer TOKEN" "@raiz/api/v1/matriculas?data=@amanha"</code></pre>
+            <ul class="mb-0 ps-3">
+                <li>Os pedidos <code>POST</code> levam o corpo em JSON, com o cabeçalho <code>Content-Type: application/json</code>.</li>
+                <li>As datas escrevem-se <code>AAAA-MM-DD</code>. As horas dos serviços são as de Portugal; as que acabam em <code>Z</code> são UTC.</li>
+                <li>Cada cliente só vê e altera as circulações do seu operador (ou grupo).</li>
+            </ul>
+        </div>
+    </div>
+
+    <h3 class="h6">3. Métodos</h3>
+    @foreach (var m in metodos)
+    {
+        <details id="@m.Id" class="card mb-2">
+            <summary class="card-header py-2">
+                <span class="badge @(m.Verbo == "GET" ? "text-bg-secondary" : "text-bg-primary")">@m.Verbo</span>
+                <code class="mx-1">@m.Caminho</code>
+                <span class="small">@m.Titulo</span>
+            </summary>
+            <div class="card-body small">
+                @foreach (var p in m.Descricao) { <p class="mb-2">@p</p> }
+                <div class="table-responsive">
+                    <table class="table table-sm">
+                        <thead class="table-light"><tr><th scope="col">Campo</th><th scope="col">Tipo</th><th scope="col">Obrigatório</th><th scope="col">Descrição</th></tr></thead>
+                        <tbody>
+                            @foreach (var c in m.Campos)
+                            {
+                                <tr><td><code>@c.Nome</code></td><td>@c.Tipo</td><td>@(c.Obrigatorio ? "sim" : "não")</td><td>@c.Descricao</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <div class="row g-3">
+                    @if (m.Pedido is not null)
+                    {
+                        <div class="col-lg-6"><div class="fw-semibold mb-1">Exemplo de pedido</div><pre class="bg-body-tertiary border rounded p-2 mb-0"><code>@m.Pedido</code></pre></div>
+                    }
+                    <div class="col-lg-6"><div class="fw-semibold mb-1">Exemplo de resposta</div><pre class="bg-body-tertiary border rounded p-2 mb-0"><code>@m.Exemplo</code></pre></div>
+                </div>
+                <div class="fw-semibold mt-3 mb-1">Respostas</div>
+                <ul class="mb-0 ps-3">
+                    @foreach (var r in m.Respostas) { <li><code>@r.Codigo</code> @r.Descricao</li> }
+                </ul>
+            </div>
+        </details>
+    }
+
+    <div class="card mt-3">
+        <div class="card-body small">
+            <h3 class="h6">Erros comuns a todos os métodos</h3>
+            <ul class="mb-0 ps-3">
+                <li><code>400</code> O JSON ou uma data não está bem escrito.</li>
+                <li><code>401</code> Falta o token, não é válido ou expirou: peça outro. Ao pedir o token, o <code>client_id</code> ou o segredo está errado.</li>
+                <li><code>403</code> O cliente ou o seu utilizador foi desativado.</li>
+            </ul>
+        </div>
+    </div>
+</section>

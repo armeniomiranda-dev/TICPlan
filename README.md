@@ -450,6 +450,9 @@ No IIS o application pool tem de ficar sempre ligado (senão o job para ao fim d
 
 ## API dos operadores (`/api/v1`)
 
+A documentação dos métodos, com exemplos, está na página **API** do Admin e, para os
+operadores, em **Dados › Documentação da API** (`Views/Shared/_ApiDocumentacao.cshtml`).
+
 OAuth 2, *client credentials*. O Admin cria os clientes em **API**: cada um age em nome de um utilizador do operador, com os
 mesmos filtros das páginas. O segredo só se mostra ao criar ou renovar. Desativar o cliente ou o utilizador corta o acesso de
 imediato, mesmo com tokens ainda válidos (duram 1 hora).
