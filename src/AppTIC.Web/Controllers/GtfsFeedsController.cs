@@ -43,7 +43,7 @@ public class GtfsFeedsController(ApplicationDbContext db, GtfsFeedService gtfs, 
         return View(new GtfsUploadViewModel { OperadorId = operadorId });
     }
 
-    [HttpPost, ValidateAntiForgeryToken, Authorize(Roles = Roles.Admin), RequestFormLimits(MultipartBodyLengthLimit = long.MaxValue), DisableRequestSizeLimit]
+    [HttpPost, ValidateAntiForgeryToken, Authorize(Roles = Roles.Admin)]
     public async Task<IActionResult> Upload(GtfsUploadViewModel model, CancellationToken ct)
     {
         if (model.OperadorId is not null && !await db.Operadores.AnyAsync(o => o.Id == model.OperadorId && o.OwnerId == currentUser.UserId, ct))
@@ -275,7 +275,7 @@ public class GtfsFeedsController(ApplicationDbContext db, GtfsFeedService gtfs, 
     {
         var feed = await db.GtfsFeeds.FindAsync([id], ct);
         if (feed is null) return NotFound();
-        await gtfs.ValidateAsync(feed, ct);
+        await gtfs.ValidateAsync(feed, ct: ct);
         await gtfs.FiltrarTicAsync(feed, ct);
         await gtfs.CarregarBdAsync(feed, ct);
         TempData["Ok"] = $"Validação concluída: {feed.Estado.DisplayName()}.";

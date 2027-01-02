@@ -176,6 +176,9 @@ public class MetroClient(HttpClient http)
         await using (var origem = await http.GetStreamAsync(url, ct))
         await using (var f = File.Create(tmp))
             await origem.CopyToAsync(f, ct);
+        // Um GTFS recusado não substitui o que está em uso.
+        try { await Task.Run(() => GtfsZipSeguranca.Validar(tmp, new GtfsZipLimites(), ct), ct); }
+        catch { File.Delete(tmp); throw; }
         File.Move(tmp, destino, overwrite: true);
     }
 }
@@ -251,7 +254,7 @@ public class MetroRealtimeWorker(
                 _horario = null;
             }
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidDataException && !ct.IsCancellationRequested)
         {
             logger.LogWarning(ex, "Não foi possível descarregar o GTFS da Metro; a usar a cópia local, se existir.");
         }

@@ -18,6 +18,11 @@ public class GtfsOptions
 
     public long MaxUploadBytes { get; set; } = 200L * 1024 * 1024;
 
+    /// <summary>Limite do conteúdo do .zip depois de descomprimido (todos os ficheiros somados).</summary>
+    public long MaxDescomprimidoBytes { get; set; } = 2L * 1024 * 1024 * 1024;
+
+    public GtfsZipLimites Limites => new(MaxDescomprimidoBytes);
+
     /// <summary>stop_id(s) do TIC usados quando o operador não tem os seus definidos.</summary>
     public List<string> ParagensTicPorOmissao { get; set; } = [];
 
@@ -61,6 +66,10 @@ public class GtfsFeedService(
         if (file.Length > options.Value.MaxUploadBytes)
             throw new InvalidDataException($"O ficheiro excede o limite de {options.Value.MaxUploadBytes / 1024 / 1024} MB.");
 
+        // Antes de guardar: um zip recusado nunca chega à pasta dos feeds.
+        await using (var conteudo = file.OpenReadStream())
+            await Task.Run(() => GtfsZipSeguranca.Validar(conteudo, options.Value.Limites, ct), ct);
+
         var relativeDir = ownerId;
         var storedName = $"{Guid.NewGuid():N}.zip";
         Directory.CreateDirectory(Path.Combine(Root, relativeDir));
@@ -102,7 +111,7 @@ public class GtfsFeedService(
             + (duplicate ? " Já existe um feed com o mesmo conteúdo." : ""),
             duplicate ? NivelRegisto.Aviso : NivelRegisto.Info, feed.Id, ownerId);
 
-        await ValidateAsync(feed, ct);
+        await ValidateAsync(feed, verificarSeguranca: false, ct); // já verificado acima
         await FiltrarTicAsync(feed, ct);
         await CarregarBdAsync(feed, ct);
         return feed;
@@ -193,11 +202,14 @@ public class GtfsFeedService(
     }
 
     /// <summary>Validação estrutural: ficheiros obrigatórios, cabeçalhos e contagens.</summary>
-    public async Task<IReadOnlyList<GtfsValidationIssue>> ValidateAsync(GtfsFeed feed, CancellationToken ct = default)
+    public async Task<IReadOnlyList<GtfsValidationIssue>> ValidateAsync(GtfsFeed feed, bool verificarSeguranca = true, CancellationToken ct = default)
     {
         var issues = new List<GtfsValidationIssue>();
         try
         {
+            // Feeds guardados antes de existir esta verificação.
+            if (verificarSeguranca)
+                await Task.Run(() => GtfsZipSeguranca.Validar(GetFullPath(feed), options.Value.Limites, ct), ct);
             using var zip = ZipFile.OpenRead(GetFullPath(feed));
             var entries = zip.Entries
                 .Where(e => !string.IsNullOrEmpty(e.Name))
@@ -221,9 +233,9 @@ public class GtfsFeedService(
 
             ReadFeedInfo(feed, entries, issues);
         }
-        catch (InvalidDataException)
+        catch (InvalidDataException ex)
         {
-            issues.Add(new(NivelRegisto.Erro, "O ficheiro não é um zip válido."));
+            issues.Add(new(NivelRegisto.Erro, $"Ficheiro recusado: {ex.Message}"));
         }
         catch (FileNotFoundException)
         {

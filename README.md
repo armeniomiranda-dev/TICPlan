@@ -377,7 +377,11 @@ O `web.config` define `ASPNETCORE_ENVIRONMENT=Production` e aumenta o limite de 
 
 Carregar um .zip guarda o ficheiro, calcula o SHA-256 (avisa se for duplicado) e valida: ficheiros obrigatórios
 (agency, stops, routes, trips, stop_times, calendar e/ou calendar_dates), cabeçalhos, contagens e datas/versão do
-`feed_info.txt`. Cada passo (carregamento, validação, descarga, eliminação) fica no registo do feed e no registo do login.
+`feed_info.txt`. Antes de ser guardado passa por uma verificação de segurança (`GtfsZipSeguranca`), que recusa o zip inteiro se tiver
+algo que não seja `.txt` ou `locations.geojson`, texto que não seja UTF-8 ou com conteúdo binário (ex. uma `.dll` com o nome trocado),
+cabeçalhos sem as colunas do GTFS, ficheiros obrigatórios em falta, palavra-passe, ligações simbólicas, caminhos com `..`, dados escondidos
+ou tamanhos anormais (`Gtfs:MaxDescomprimidoBytes`, 2 GB por omissão). A recusa fica nos Registos. "Revalidar" faz a mesma verificação aos
+feeds já guardados, e os GTFS descarregados da STCP e da Metro também passam por ela. Cada passo (carregamento, validação, descarga, eliminação) fica no registo do feed e no registo do login.
 
 Cada feed é associado a um **operador**. Depois da validação é gerado um **GTFS filtrado TIC**, com a mesma lógica do
 GTFS_Agg: viagens com pelo menos um `stop_time` numa paragem do TIC → os seus `stop_times`, `trips`, `routes`, `stops`
@@ -521,6 +525,8 @@ circulações do lote com calendário, percurso e pedidos; paragens e operadores
   cabeçalho). O carregamento não altera nada: mostra o que vai ser criado/atualizado e só depois se aplica. Operador ↔ NIF
   (os existentes não são alterados), paragem ↔ `paragem_id`, circulação ↔ `viagem_id` (se o `viagem_id` se repetir na folha,
   fica `viagem_id/ID_TIC`). O ficheiro fica guardado em `Gtfs:StoragePath/excel`.
+  Antes disso é recusado (`XlsxSeguranca`) se tiver macros (mesmo um `.xlsm` com o nome trocado), controlos ActiveX, objetos embutidos,
+  ligações DDE/OLE ou conteúdo que não seja XML, imagens ou definições de impressora.
 - **Importar só algumas partes** (Excel): no detalhe do lote escolhe-se entre operadores e circulações, paragens, horários,
   percursos e calendários. Sem "Operadores e circulações" não se cria nada: corrigem-se só as circulações que já estão nos
   planos em vigor (as outras da folha são contadas num aviso) e elas continuam a pertencer à importação que as criou. As

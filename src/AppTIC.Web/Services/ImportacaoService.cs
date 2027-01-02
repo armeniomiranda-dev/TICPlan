@@ -41,6 +41,10 @@ public class ImportacaoService(ApplicationDbContext db, IOptions<GtfsOptions> op
         if (file.Length > MaxExcelBytes)
             throw new InvalidDataException($"O ficheiro excede o limite de {MaxExcelBytes / 1024 / 1024} MB.");
 
+        // Antes de guardar: um ficheiro recusado (ex. com macros) nunca chega à pasta.
+        await using (var conteudo = file.OpenReadStream())
+            await Task.Run(() => XlsxSeguranca.Validar(conteudo, ct: ct), ct);
+
         var relativo = Path.Combine("excel", existente?.OwnerId ?? ownerId, $"{Guid.NewGuid():N}.xlsx");
         var destino = Path.Combine(Root, relativo);
         Directory.CreateDirectory(Path.GetDirectoryName(destino)!);

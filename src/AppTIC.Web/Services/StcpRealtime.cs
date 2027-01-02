@@ -397,6 +397,9 @@ public class StcpClient(HttpClient http)
         await using (var origem = await http.GetStreamAsync(url, ct))
         await using (var f = File.Create(tmp))
             await origem.CopyToAsync(f, ct);
+        // Um GTFS recusado não substitui o que está em uso.
+        try { await Task.Run(() => GtfsZipSeguranca.Validar(tmp, new GtfsZipLimites(), ct), ct); }
+        catch { File.Delete(tmp); throw; }
         File.Move(tmp, destino, overwrite: true);
     }
 }
@@ -484,7 +487,7 @@ public class StcpRealtimeWorker(
                 _gtfs = null; // força nova leitura
             }
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException && !ct.IsCancellationRequested)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidDataException or System.Text.Json.JsonException && !ct.IsCancellationRequested)
         {
             logger.LogWarning(ex, "Não foi possível verificar o GTFS da STCP; a usar a cópia local, se existir.");
         }

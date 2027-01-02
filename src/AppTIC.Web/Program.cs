@@ -74,6 +74,7 @@ builder.Services.Configure<GtfsOptions>(builder.Configuration.GetSection(GtfsOpt
 var maxUpload = builder.Configuration.GetSection(GtfsOptions.Section).Get<GtfsOptions>()?.MaxUploadBytes ?? new GtfsOptions().MaxUploadBytes;
 builder.Services.Configure<FormOptions>(o => o.MultipartBodyLengthLimit = maxUpload + 1024 * 1024);
 builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = maxUpload + 1024 * 1024);
+builder.Services.Configure<IISServerOptions>(o => o.MaxRequestBodySize = maxUpload + 1024 * 1024); // no IIS (in-process) o Kestrel não conta
 
 builder.Services.AddScoped<IActivityLog, ActivityLog>();
 builder.Services.AddScoped<GtfsFeedService>();
