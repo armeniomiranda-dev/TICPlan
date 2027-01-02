@@ -1,15 +1,18 @@
 using System.Globalization;
 using System.Text.Json;
+using AppTIC.Web.Data;
 using AppTIC.Web.Services;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace AppTIC.Web.Controllers;
 
 /// <summary>
-/// Matrículas do dia seguinte: os operadores indicam, até ao prazo da véspera, a viatura de cada serviço no TIC
+/// Matrículas do dia seguinte: os operadores indicam, até 30 minutos antes de cada entrada planeada, a viatura de cada serviço no TIC
 /// (à mão, por ficheiro/Excel colado ou copiando da semana anterior). O Admin vê e altera tudo, sem prazo.
 /// </summary>
-public class MatriculasD1Controller(MatriculasD1Service d1, ICurrentUser utilizador, IActivityLog log) : Controller
+public class MatriculasD1Controller(MatriculasD1Service d1, ICurrentUser utilizador, IActivityLog log, ApplicationDbContext db,
+    PlanoDiarioMatriculas planoDiario) : Controller
 {
     public async Task<IActionResult> Index(string? data, int? operador, CancellationToken ct)
     {
@@ -18,6 +21,16 @@ public class MatriculasD1Controller(MatriculasD1Service d1, ICurrentUser utiliza
         ViewBag.Operador = operador;
         ViewBag.Resultado = TempData["ResultadoD1"] is string json ? JsonSerializer.Deserialize<ResultadoD1>(json) : null;
         return View(vista);
+    }
+
+    /// <summary>Plano guardado de um dia e o registo das alterações às matrículas (da página, da API e da simulação).</summary>
+    public async Task<IActionResult> Historico(string? data, CancellationToken ct)
+    {
+        var dia = LerData(data) ?? DateOnly.FromDateTime(DateTime.Today);
+        ViewBag.Plano = await db.MatriculasD1.AsNoTracking().Where(m => m.Data == dia).OrderBy(m => m.Entrada).ThenBy(m => m.ViagemId).ToListAsync(ct);
+        ViewBag.Registos = await db.MatriculaRegistos.AsNoTracking().Where(r => r.Data == dia).OrderByDescending(r => r.RegistadoEm).Take(2000).ToListAsync(ct);
+        ViewBag.RetencaoAnos = planoDiario.RetencaoAnos;
+        return View(dia);
     }
 
     [HttpPost, ValidateAntiForgeryToken]

@@ -1,4 +1,5 @@
 @model List<ImportacaoRow>
+@inject Microsoft.Extensions.Options.IOptions<GtfsOptions> Gtfs
 @{
     ViewData["Title"] = "Importações";
 }
@@ -7,7 +8,14 @@
     <div class="d-flex gap-2">
         <a class="btn btn-outline-secondary" asp-controller="PlanosOperacao" asp-action="Index"><i class="bi bi-journal-bookmark"></i> Planos de operação</a>
         <a class="btn btn-primary" asp-action="Excel"><i class="bi bi-file-earmark-spreadsheet"></i> Importar do Excel</a>
-        <a class="btn btn-outline-primary" asp-controller="GtfsFeeds" asp-action="Index"><i class="bi bi-file-earmark-zip"></i> Importar do GTFS</a>
+        @if (Gtfs.Value.ImportarCirculacoes)
+        {
+            <a class="btn btn-outline-primary" asp-controller="GtfsFeeds" asp-action="Index"><i class="bi bi-file-earmark-zip"></i> Importar do GTFS</a>
+        }
+        else
+        {
+            <button type="button" class="btn btn-outline-primary" disabled title="Desativado: o GTFS só serve para cruzar com as circulações e o tempo real."><i class="bi bi-file-earmark-zip"></i> Importar do GTFS</button>
+        }
     </div>
 </div>
 

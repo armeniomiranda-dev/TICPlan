@@ -165,6 +165,19 @@ public class NumeracaoService(ApplicationDbContext db, ICurrentUser currentUser)
     }
 
     /// <summary>
+    /// Declaração já existente indicada num ficheiro (id_DCP: Ano.Numero), sem a criar nem lhe mudar a versão; se já foi
+    /// renovada, a renovação mais recente. Null se o texto não for um id_DCP ou a declaração não existir.
+    /// </summary>
+    public async Task<Declaracao?> DeclaracaoExistenteAsync(string? idDcp, int anoPorOmissao, Dictionary<(int, int), Declaracao?> cache, CancellationToken ct = default)
+    {
+        if (Declaracao.Ler(idDcp, anoPorOmissao) is not { } x) return null;
+        if (cache.TryGetValue((x.Ano, x.Numero), out var d)) return d;
+        d = await db.Declaracoes.IgnoreQueryFilters().FirstOrDefaultAsync(e => e.Ano == x.Ano && e.Numero == x.Numero, ct);
+        while (d is not null && await db.Declaracoes.IgnoreQueryFilters().FirstOrDefaultAsync(r => r.AnteriorId == d.Id, ct) is { } renovacao) d = renovacao;
+        return cache[(x.Ano, x.Numero)] = d;
+    }
+
+    /// <summary>
     /// Declaração indicada num ficheiro (id_DCP): encontra ou cria Ano.Numero e sobe a versão se a do ficheiro for maior.
     /// Devolve null se o texto não for um id_DCP reconhecido.
     /// </summary>

@@ -65,6 +65,15 @@ window.appTic = {
         return res.json();
     },
 
+    // Indicador que bloqueia a página (#carregamento, _Layout) até a seguinte estar pronta. Não se fecha com cliques nem com o teclado.
+    carregar: function (mostrar = true) {
+        const el = document.getElementById('carregamento');
+        if (!el) return;
+        el.hidden = !mostrar;
+        for (const irmao of document.body.children) if (irmao !== el) irmao.inert = mostrar;
+        if (mostrar) el.focus();
+    },
+
     // Exportação Excel nas grelhas Syncfusion (toolbar "ExcelExport").
     gridToolbarClick: function (args) {
         if (args.item.id.endsWith('_excelexport')) this.excelExport();
@@ -94,9 +103,33 @@ document.addEventListener('submit', async function (e) {
         try { form.requestSubmit(botao); } finally { submissaoConfirmada = null; }
         return;
     }
+    if ('carregar' in form.dataset) appTic.carregar();
     // Só depois de o browser recolher os dados: um botão desativado não envia o seu name/value.
     if ('desativar' in form.dataset) setTimeout(() => form.querySelectorAll('button[type=submit]').forEach(b => { b.disabled = true; }));
 });
+
+// Ligações com data-carregar: bloqueiam a página até a seguinte abrir (exceto se abrirem noutro separador).
+document.addEventListener('click', function (e) {
+    if (e.defaultPrevented || e.button || e.ctrlKey || e.shiftKey || e.metaKey || e.altKey) return;
+    if (e.target.closest('a[data-carregar]')) appTic.carregar();
+});
+
+// Com o indicador visível, as teclas não fazem nada (Esc cancelaria o pedido em curso); F5 continua a funcionar.
+document.addEventListener('keydown', function (e) {
+    if (document.getElementById('carregamento')?.hidden === false && e.key !== 'F5' && !e.ctrlKey && !e.metaKey) e.preventDefault();
+}, true);
+
+// Página que já abre com o indicador (ViewData["Carregamento"]): tira-o quando tudo estiver carregado e as grelhas desenhadas.
+if (document.getElementById('carregamento')?.hidden === false) appTic.carregar();
+window.addEventListener('load', function () {
+    const limite = Date.now() + 15000;
+    (function verificar() {
+        const pronta = [...document.querySelectorAll('.e-grid')].every(g => g.querySelector('.e-gridcontent .e-row, .e-gridcontent .e-emptyrow'));
+        if (pronta || Date.now() > limite) appTic.carregar(false); else setTimeout(verificar, 50);
+    })();
+});
+// Voltar atrás no browser repõe a página como ficou, com o indicador visível.
+window.addEventListener('pageshow', e => { if (e.persisted) appTic.carregar(false); });
 
 // Textos das grelhas Syncfusion em português (substitui os textos por omissão en-US, sem exigir dados CLDR).
 if (window.ej) {

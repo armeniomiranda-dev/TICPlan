@@ -1,6 +1,7 @@
 @using AppTIC.Web.Services
 @using AppTIC.Web.Controllers
 @model TempoRealViewModel
+@inject Microsoft.Extensions.Options.IOptions<TransitoOptions> Transito
 @{
     ViewData["Title"] = "Tempo real";
     var agora = DateTimeOffset.Now;
@@ -106,6 +107,11 @@
                 }
                 <label class="form-check form-check-inline m-0"><input class="form-check-input" type="checkbox" id="mostrar-rastos" checked>
                     <span class="legenda-rasto"></span> Rasto 10 min</label>
+                @if (Transito.Value.Configurado)
+                {
+                <label class="form-check form-check-inline m-0"><input class="form-check-input" type="checkbox" id="mostrar-transito" checked>
+                    <span class="legenda-rasto" style="border-color:#fd7e14"></span> Trânsito <span id="n-Transito" class="text-muted"></span></label>
+                }
             </div>
             <div class="px-2 py-1 small d-flex flex-wrap gap-3 border-bottom">
                 <span><span class="legenda-veiculo" style="background:#0d6efd"></span> A caminho <span id="n-ACaminho" class="text-muted"></span></span>
@@ -121,6 +127,18 @@
                 <div id="tempo-real-mapa"></div>
                 <div id="tempo-real-popup" class="mapa-popup"></div>
             </div>
+            @if (Model.TemMapa && Transito.Value.Configurado)
+            {
+                <details id="transito-painel" class="border-top small">
+                    <summary class="px-2 py-1"><i class="bi bi-cone-striped"></i> Trânsito na zona do Porto <span id="transito-estado" class="text-muted">a aguardar…</span></summary>
+                    <div id="transito-lista" class="list-group list-group-flush"></div>
+                    <div class="px-2 py-1 text-muted border-top">Fonte: TomTom, atualizado automaticamente a cada @Math.Round(Transito.Value.Intervalo.TotalMinutes) minutos.</div>
+                </details>
+            }
+            else if (Model.Todos && Transito.Value.Ativo)
+            {
+                <div class="px-2 py-1 border-top small text-muted"><i class="bi bi-cone-striped"></i> Trânsito desligado: falta a chave da TomTom (<code>Transito:ApiKey</code>, ver README).</div>
+            }
         </div>
     </div>
 
@@ -187,6 +205,7 @@
                             <th>Em</th>
                             <th>Serviço</th>
                             <th>Linha</th>
+                            <th>Circulação</th>
                             <th>Origem → Destino</th>
                             <th>Paragem</th>
                             <th>Estado</th>
@@ -195,7 +214,7 @@
                     <tbody id="tempo-real-tabelas">
                         @if (Model.Linhas.Count == 0)
                         {
-                            <tr><td colspan="9" class="text-muted text-center py-3">@(Model.Todos ? "A aguardar dados…" : "Sem passagens do seu operador neste período.")</td></tr>
+                            <tr><td colspan="10" class="text-muted text-center py-3">@(Model.Todos ? "A aguardar dados…" : "Sem passagens do seu operador neste período.")</td></tr>
                         }
                         @foreach (var l in Model.Linhas)
                         {
@@ -205,7 +224,7 @@
                             // Data da hora estimada no fuso da própria passagem (a janela de 6 h pode passar a meia-noite).
                             var dia = DateOnly.FromDateTime(l.Estimada.DateTime);
                             var hoje = DateOnly.FromDateTime(agora.ToOffset(l.Estimada.Offset).DateTime);
-                            var pesquisa = $"{l.Operador} {l.Linha} {l.Origem} {l.Destino} {l.Paragem} {l.ParagemDescricao}".ToLowerInvariant();
+                            var pesquisa = $"{l.Operador} {l.Linha} {l.Origem} {l.Destino} {l.Paragem} {l.ParagemDescricao} {l.Codigo}".ToLowerInvariant();
                             <tr class="linha-passagem @(passada ? "text-muted" : "")" data-chave="@l.Chave" data-tipo="@l.Tipo"
                                 data-tic="@(TempoRealAgregado.AutocarroTic(l) ? "1" : "0")" data-operador="@l.Operador"
                                 data-movimento="@l.Movimento" data-estado="@EstadoChave(l)" data-temporeal="@(l.TempoReal ? "1" : "0")"
@@ -229,6 +248,31 @@
                                     @if (l.TemPosicao) { <i class="bi bi-geo-alt-fill text-primary small" title="Com posição GPS"></i> }
                                 </td>
                                 <td><span class="badge" style="background:@(l.Cor ?? "#6c757d");color:@(l.CorTexto ?? "#fff")">@l.Linha</span></td>
+                                <td class="text-nowrap small">
+                                    @if (l.Cruzamento is { } x)
+                                    {
+                                        @if (x.Circulacao is { } circ)
+                                        {
+                                            <a asp-controller="Circulacoes" asp-action="Details" asp-route-id="@circ.Id" title="@x.Gtfs?.TripId">@x.Codigo</a>
+                                        }
+                                        else
+                                        {
+                                            <span title="@x.Gtfs?.TripId">@x.Codigo</span>
+                                        }
+                                        @if (x.Estado == EstadoCruzamento.Igual)
+                                        {
+                                            <i class="bi bi-check-circle-fill text-success" title="Hora igual à do GTFS (@x.Gtfs!.Partida.ToString("HH:mm"))"></i>
+                                        }
+                                        else
+                                        {
+                                            <span class="badge @(x.Estado == EstadoCruzamento.HoraDiferente ? "bg-warning text-dark" : "bg-light text-dark border")">@x.Texto@(x.Estado == EstadoCruzamento.HoraDiferente ? $" (GTFS {x.Gtfs!.Partida:HH:mm})" : "")</span>
+                                        }
+                                    }
+                                    else
+                                    {
+                                        <span class="text-muted">@l.Codigo</span>
+                                    }
+                                </td>
                                 <td>@(l.Origem is null ? "" : l.Origem + " → ")@l.Destino</td>
                                 <td class="text-nowrap" title="@l.ParagemDescricao"><span class="badge text-bg-light border">@l.Paragem</span> <span class="small text-muted">@l.Movimento.ToLowerInvariant()</span></td>
                                 <td><span class="badge @classe">@texto</span></td>
@@ -236,7 +280,7 @@
                         }
                     </tbody>
                     <tbody id="tempo-real-vazio" class="d-none">
-                        <tr><td colspan="9" class="text-muted text-center py-3">Nenhuma passagem corresponde aos filtros.</td></tr>
+                        <tr><td colspan="10" class="text-muted text-center py-3">Nenhuma passagem corresponde aos filtros.</td></tr>
                     </tbody>
                 </table>
             </div>
@@ -274,6 +318,7 @@
             background: #fff; border: 1px solid #ced4da; border-radius: .375rem; padding: .4rem .6rem; font-size: .8rem;
             box-shadow: 0 .25rem .75rem rgba(0,0,0,.15); }
         #tempo-real-mapa { height: 420px; }
+        #transito-lista { max-height: 24vh; overflow: auto; }
         .tabela-tempo-real { max-height: 70vh; overflow: auto; }
         .tabela-tempo-real thead.sticky-top { z-index: 2; }
         .tabela-tempo-real thead th { background: var(--bs-body-bg); box-shadow: inset 0 -1px 0 var(--bs-border-color); }

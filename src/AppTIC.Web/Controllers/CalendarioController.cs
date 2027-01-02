@@ -133,22 +133,29 @@ public class CalendarioController(ApplicationDbContext db, CalendarioService cal
 
     public async Task<IActionResult> Vista()
     {
-        var operadores = await Operadores();
-        ViewBag.Operadores = operadores.Select(o => new LookupItem(o.Id.ToString(), o.Nome)).ToList();
-        ViewBag.Legenda = operadores;
+        var titulares = (await TitularesAsync()).Values.DistinctBy(t => t.Id).OrderBy(t => t.Nome).ToList();
+        ViewBag.Titulares = titulares.Select(t => new LookupItem(t.Id.ToString(), t.Nome)).ToList();
+        ViewBag.Legenda = titulares;
         return View();
     }
 
+    /// <param name="titularId">Grupo, ou operador sem grupo.</param>
     /// <param name="tipos">"C" (chegadas), "P" (partidas) ou ambos ("CP").</param>
     [HttpGet]
-    public async Task<IActionResult> Eventos(DateTime start, DateTime end, int? operadorId = null, string tipos = "CP")
+    public async Task<IActionResult> Eventos(DateTime start, DateTime end, int? titularId = null, string tipos = "CP")
     {
         var (from, to) = (DateOnly.FromDateTime(start), DateOnly.FromDateTime(end));
         if (to.DayNumber - from.DayNumber > 62) return BadRequest("Intervalo demasiado grande.");
 
+        var titulares = await TitularesAsync();
+
         // A partida pode ser no dia seguinte ao dia da circulação (chegada antes da meia-noite), daí o dia anterior.
         var query = db.CirculacaoDias.Where(d => d.Data >= from.AddDays(-1) && d.Data < to);
-        if (operadorId is not null) query = query.Where(d => d.Circulacao!.OperadorId == operadorId);
+        if (titularId is not null)
+        {
+            var operadores = titulares.Where(t => t.Value.Id == titularId).Select(t => t.Key).ToList();
+            query = query.Where(d => operadores.Contains(d.Circulacao!.OperadorId));
+        }
 
         var dias = await query.Select(d => new
         {
@@ -158,6 +165,7 @@ public class CalendarioController(ApplicationDbContext db, CalendarioService cal
             d.Circulacao.LinhaId,
             d.Circulacao.DesignacaoLinha,
             d.Circulacao.OperadorId,
+            Operador = d.Circulacao.Operador!.Abreviatura ?? d.Circulacao.Operador.Designacao,
             Origem = d.Circulacao.Origem!.Nome,
             Destino = d.Circulacao.Destino!.Nome,
             d.Horario!.Chegada,
@@ -165,29 +173,29 @@ public class CalendarioController(ApplicationDbContext db, CalendarioService cal
             d.Horario.Calculada
         }).ToListAsync();
 
-        var cores = (await Operadores()).ToDictionary(o => o.Id);
         var eventos = dias.SelectMany(d =>
         {
-            var op = cores.GetValueOrDefault(d.OperadorId);
+            var titular = titulares.GetValueOrDefault(d.OperadorId);
             var lista = new List<object>();
             void Evento(string tipo, DateOnly data, TimeOnly hora)
             {
                 if (!tipos.Contains(tipo) || data < from || data >= to) return;
-                var cor = op?.Cor ?? CoresOperador.PorOmissao(d.OperadorId);
+                var cor = titular?.Cor ?? CoresOperador.PorOmissao(d.OperadorId);
                 lista.Add(new
                 {
                     id = $"{d.CirculacaoId}-{d.Data:yyyyMMdd}-{tipo}",
-                    title = $"{(tipo == "C" ? "↓" : "↑")} {op?.Nome} {d.LinhaId}",
+                    title = $"{(tipo == "C" ? "↓" : "↑")} {titular?.Nome ?? d.Operador} {d.LinhaId}",
                     start = data.ToDateTime(hora).ToString("yyyy-MM-ddTHH:mm"),
                     url = Url.Action("Details", "Circulacoes", new { id = d.CirculacaoId }),
-                    // Partida: cor cheia; chegada: contorno da cor do operador.
+                    // Partida: cor cheia; chegada: contorno da cor do grupo ou operador.
                     backgroundColor = tipo == "P" ? cor : "#ffffff",
                     borderColor = cor,
                     textColor = tipo == "P" ? "#ffffff" : cor,
                     extendedProps = new
                     {
                         tipo,
-                        operador = op?.Nome,
+                        // Num grupo, também o operador que faz a circulação.
+                        operador = titular is null || titular.Id == d.OperadorId ? d.Operador : $"{titular.Nome} · {d.Operador}",
                         viagem = d.ViagemId,
                         linha = $"{d.LinhaId} {d.DesignacaoLinha}".Trim(),
                         percurso = $"{d.Origem ?? "?"} → {d.Destino ?? "?"}",
@@ -204,13 +212,21 @@ public class CalendarioController(ApplicationDbContext db, CalendarioService cal
         return Json(eventos);
     }
 
-    public record OperadorCor(int Id, string Nome, string Cor);
+    public record TitularCor(int Id, string Nome, string Cor);
 
-    /// <summary>Operadores visíveis com a sua cor (a do operador; sem cor, a do grupo; sem nenhuma, a da paleta).</summary>
-    private async Task<List<OperadorCor>> Operadores()
+    /// <summary>
+    /// Por operador com pelo menos uma circulação visível: o seu grupo ou, sem grupo, o próprio operador, com a cor respetiva
+    /// (sem cor, a da paleta).
+    /// </summary>
+    private async Task<Dictionary<int, TitularCor>> TitularesAsync()
     {
-        var ops = await db.Operadores.Select(o => new { o.Id, Nome = o.Abreviatura ?? o.Designacao, o.Cor, CorGrupo = o.Grupo != null ? o.Grupo.Cor : null })
-            .ToListAsync();
-        return ops.Select(o => new OperadorCor(o.Id, o.Nome, CoresOperador.De(o.Id, o.Cor, o.CorGrupo))).OrderBy(o => o.Nome).ToList();
+        var ops = await db.Operadores.AsNoTracking().Where(o => db.Circulacoes.Any(c => c.OperadorId == o.Id)).Select(o => new
+        {
+            OperadorId = o.Id,
+            Id = o.Grupo != null ? o.Grupo.Id : o.Id,
+            Nome = o.Grupo != null ? o.Grupo.Abreviatura ?? o.Grupo.Designacao : o.Abreviatura ?? o.Designacao,
+            Cor = o.Grupo != null ? o.Grupo.Cor : o.Cor
+        }).ToListAsync();
+        return ops.ToDictionary(o => o.OperadorId, o => new TitularCor(o.Id, o.Nome, CoresOperador.De(o.Id, o.Cor)));
     }
 }

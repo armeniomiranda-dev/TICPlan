@@ -19,7 +19,15 @@ public record ExcelImportPreview(
 }
 
 public record ExcelImportResultado(int OperadoresNovos, int ParagensNovas, int ParagensAtualizadas, int CirculacoesNovas,
-    int CirculacoesAtualizadas, int Ignoradas, int Removidas, int Dias, int SemCirculacao);
+    int CirculacoesAtualizadas, int Ignoradas, int Removidas, int Dias, int SemCirculacao, int? RelatorioId = null, IReadOnlyList<string>? PlanosNoLixo = null);
+
+/// <summary>Opções da importação do Excel.</summary>
+/// <param name="CriarOperadores">Cria os operadores da folha que ainda não existem. Sem isto, as circulações de um operador
+/// desconhecido ficam em conflito: a folha só se associa a operadores que já existem (pelo NIF).</param>
+/// <param name="DeclaracoesDaApp">As declarações (DCP) são geridas na aplicação: cada circulação mantém a declaração que tinha; sem
+/// nenhuma, fica com a indicada no ficheiro se essa já existir. O ficheiro nunca cria declarações nem lhes muda a versão.</param>
+/// <param name="Assinatura">Assinatura do relatório de alterações que o utilizador viu: se os dados mudaram entretanto, a aplicação é recusada.</param>
+public record OpcoesExcel(bool CriarOperadores = true, bool DeclaracoesDaApp = false, string? Assinatura = null);
 
 /// <summary>
 /// Importa operadores, paragens, circulações (com percurso) e calendário a partir da folha Excel de planeamento.
@@ -30,6 +38,7 @@ public class ExcelImportService(ApplicationDbContext db, IOptions<GtfsOptions> o
     PlanoOperacaoService planos, GeracaoPlanoService geracao)
 {
     private const int MaxConflitos = 50;
+    private readonly AlteracoesPlanoService alteracoes = new(db);
 
     /// <summary>O que cada linha da folha "circulações" vai fazer: criar, atualizar ou ficar de fora (conflito).</summary>
     private sealed record Plano(
@@ -59,12 +68,38 @@ public class ExcelImportService(ApplicationDbContext db, IOptions<GtfsOptions> o
     }
 
     /// <summary>Planos a que a folha se destina: operador/grupo já existente e ano com circulações.</summary>
+    /// <summary>NIF sem espaços, pontos, hífenes nem o prefixo "PT", em maiúsculas: "PT 503 508 225" = "503508225".</summary>
+    public static string NormalizarNif(string? nif)
+    {
+        var s = new string((nif ?? "").Where(char.IsLetterOrDigit).ToArray()).ToUpperInvariant();
+        return s.Length == 11 && s.StartsWith("PT", StringComparison.Ordinal) && s.Skip(2).All(char.IsAsciiDigit) ? s[2..] : s;
+    }
+
+    /// <summary>Operadores já existentes a que a folha se associa, pelo NIF tal como está na folha (a comparação é pelo NIF normalizado).</summary>
+    private async Task<Dictionary<string, Operador>> OperadoresDaFolhaAsync(string ownerId, ExcelDados dados, bool seguir, CancellationToken ct)
+    {
+        var nifs = dados.Circulacoes.Select(c => c.Nif).Where(n => n.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var porNif = (await Seguir(db.Operadores.Where(o => o.OwnerId == ownerId && o.Nif != null), seguir).ToListAsync(ct))
+            .GroupBy(o => NormalizarNif(o.Nif)).Where(g => g.Key.Length > 0).ToDictionary(g => g.Key, g => g.OrderBy(o => o.Id).First());
+        var r = new Dictionary<string, Operador>(StringComparer.OrdinalIgnoreCase);
+        foreach (var nif in nifs)
+            if (porNif.TryGetValue(NormalizarNif(nif), out var o)) r[nif] = o;
+        return r;
+    }
+
+    /// <summary>Operadores da folha (NIF e nome) com circulações que não existem na aplicação.</summary>
+    public async Task<List<(string Nif, string Nome)>> OperadoresDesconhecidosAsync(string ownerId, ExcelDados dados, CancellationToken ct = default)
+    {
+        var existentes = await OperadoresDaFolhaAsync(ownerId, dados, false, ct);
+        return dados.Circulacoes.Where(c => c.Nif.Length > 0 && !existentes.ContainsKey(c.Nif)).GroupBy(c => c.Nif, StringComparer.OrdinalIgnoreCase)
+            .Select(g => (g.Key, dados.Operadores.TryGetValue(g.Key, out var o) ? o.Abreviatura ?? o.Designacao : g.First().OperadorNome ?? g.Key))
+            .OrderBy(o => o.Item2, StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
+
     public async Task<List<(int Titular, int Ano)>> AlvosAsync(string ownerId, ExcelDados dados, CancellationToken ct = default)
     {
         var anos = Anos(dados);
-        var nifs = dados.Circulacoes.Select(c => c.Nif).Where(n => n.Length > 0).Distinct().ToList();
-        var titulares = (await db.Operadores.Where(o => o.OwnerId == ownerId && nifs.Contains(o.Nif!))
-            .Select(o => new { o.Nif, Titular = o.GrupoId ?? o.Id }).ToListAsync(ct)).ToDictionary(o => o.Nif!, o => o.Titular, StringComparer.OrdinalIgnoreCase);
+        var titulares = (await OperadoresDaFolhaAsync(ownerId, dados, false, ct)).ToDictionary(o => o.Key, o => PlanoOperacao.Titular(o.Value), StringComparer.OrdinalIgnoreCase);
         return dados.Circulacoes.Where(c => titulares.ContainsKey(c.Nif))
             .SelectMany(c => AnosDaCirculacao(c, anos).Select(a => (titulares[c.Nif], a))).Distinct().ToList();
     }
@@ -92,21 +127,44 @@ public class ExcelImportService(ApplicationDbContext db, IOptions<GtfsOptions> o
     }
 
     /// <summary>Operadores/grupos (titulares dos planos) já existentes que constam da folha.</summary>
-    public async Task<List<int>> TitularesAsync(string ownerId, ExcelDados dados, CancellationToken ct = default)
+    public async Task<List<int>> TitularesAsync(string ownerId, ExcelDados dados, CancellationToken ct = default) =>
+        (await OperadoresDaFolhaAsync(ownerId, dados, false, ct)).Values.Select(PlanoOperacao.Titular).Distinct().ToList();
+
+    /// <summary>
+    /// Relatório de alterações: a folha comparada com os planos em vigor dos seus operadores/grupos e anos, tal como estão agora.
+    /// </summary>
+    private async Task<RelatorioAlteracoes> CompararAsync(Importacao importacao, ExcelDados dados, IReadOnlyList<int> anos, Plano plano, ModoPlano modo,
+        PartesPlano partes, OpcoesExcel opcoes, int tempoEmbarque, CancellationToken ct)
     {
-        var nifs = dados.Circulacoes.Select(c => c.Nif).Where(n => n.Length > 0).Distinct().ToList();
-        return await db.Operadores.Where(o => o.OwnerId == ownerId && nifs.Contains(o.Nif!))
-            .Select(o => o.GrupoId ?? o.Id).Distinct().ToListAsync(ct);
+        var titulares = plano.Operadores.Values.Where(o => o.Id != 0).Select(PlanoOperacao.Titular).Distinct().ToList();
+        var emVigor = (await planos.EmVigorAsync(null, titulares, ct)).Where(p => anos.Contains(p.Ano)).ToList();
+        return await alteracoes.CompararAsync(new PedidoComparacao(dados, anos, emVigor, plano.Operadores,
+            plano.Linhas.Where(l => l.Conflito is not null).ToDictionary(l => l.Excel, l => l.Conflito!), ParagensTic, modo, partes, tempoEmbarque,
+            opcoes.DeclaracoesDaApp, importacao.Sha256), ct);
+    }
+
+    /// <summary>Relatório de alterações para rever antes de aplicar (nada é alterado).</summary>
+    public async Task<RelatorioAlteracoes> RelatorioAsync(Importacao importacao, ExcelDados dados, ModoPlano modo, PartesPlano partes = PartesPlano.Todas,
+        OpcoesExcel? opcoes = null, CancellationToken ct = default)
+    {
+        Validar(dados, partes);
+        opcoes ??= new();
+        modo = ModoEfetivo(importacao, modo, partes);
+        var anos = Anos(dados);
+        var planosAno = await planos.PlanosExistentesAsync(modo, anos, await TitularesAsync(importacao.OwnerId, dados, ct), ct);
+        var plano = await PlanearAsync(importacao.OwnerId, dados, anos, planosAno, partes, seguir: false, opcoes.CriarOperadores, ct);
+        return await CompararAsync(importacao, dados, anos, plano, modo, partes, opcoes, await TempoEmbarqueAsync(ct), ct);
     }
 
     public async Task<ExcelImportPreview> PreverAsync(Importacao importacao, ExcelDados dados, ModoPlano modo,
-        PartesPlano partes = PartesPlano.Todas, CancellationToken ct = default)
+        PartesPlano partes = PartesPlano.Todas, CancellationToken ct = default, OpcoesExcel? opcoes = null)
     {
         Validar(dados, partes);
+        opcoes ??= new();
         var criar = partes.HasFlag(PartesPlano.Circulacoes);
         var anos = Anos(dados);
         var planosAno = await planos.PlanosExistentesAsync(ModoEfetivo(importacao, modo, partes), anos, await TitularesAsync(importacao.OwnerId, dados, ct), ct);
-        var plano = await PlanearAsync(importacao.OwnerId, dados, anos, planosAno, partes, seguir: false, ct);
+        var plano = await PlanearAsync(importacao.OwnerId, dados, anos, planosAno, partes, seguir: false, opcoes.CriarOperadores, ct);
 
         int paragensNovas = 0, paragensAtualizar = 0, paragensIguais = 0;
         foreach (var p in partes.HasFlag(PartesPlano.Paragens) ? dados.Paragens.Values.AsEnumerable() : [])
@@ -122,7 +180,7 @@ public class ExcelImportService(ApplicationDbContext db, IOptions<GtfsOptions> o
                 : dados.Operadores.TryGetValue(g.Key, out var x) ? x.Abreviatura ?? x.Designacao
                 : g.First().Excel.OperadorNome ?? g.Key;
             var validas = g.Where(l => l.Conflito is null).ToList();
-            return new ExcelImportOperadorPreview(g.Key, nome, criar && o is null, g.Count(), validas.Sum(l => l.Anos.Count - l.Existentes.Count),
+            return new ExcelImportOperadorPreview(g.Key, nome, criar && opcoes.CriarOperadores && o is null, g.Count(), validas.Sum(l => l.Anos.Count - l.Existentes.Count),
                 validas.Sum(l => l.Existentes.Count), g.Count() - validas.Count,
                 !partes.HasFlag(PartesPlano.Calendarios) ? 0 : validas.Sum(l => l.Anos.Sum(a => DiasNoAno(l.Excel, a).Count)));
         }).OrderBy(o => o.Nome, StringComparer.CurrentCultureIgnoreCase).ToList();
@@ -175,9 +233,10 @@ public class ExcelImportService(ApplicationDbContext db, IOptions<GtfsOptions> o
     /// <remarks>Uma circulação com dias em dois anos dá uma circulação em cada plano. O dia de uma circulação é o da chegada
     /// ao TIC (a partida pode ser no dia seguinte, mesmo que seja já 1 jan do ano seguinte).</remarks>
     public async Task<ExcelImportResultado> AplicarAsync(Importacao importacao, ExcelDados dados, bool removerAusentes,
-        ModoPlano modo, PartesPlano partes = PartesPlano.Todas, CancellationToken ct = default)
+        ModoPlano modo, PartesPlano partes = PartesPlano.Todas, CancellationToken ct = default, OpcoesExcel? opcoes = null)
     {
         Validar(dados, partes);
+        opcoes ??= new();
         var owner = importacao.OwnerId;
         modo = ModoEfetivo(importacao, modo, partes);
         var criar = partes.HasFlag(PartesPlano.Circulacoes);
@@ -187,8 +246,14 @@ public class ExcelImportService(ApplicationDbContext db, IOptions<GtfsOptions> o
         var tempoEmbarque = await TempoEmbarqueAsync(ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var planosAno = await planos.PlanosExistentesAsync(modo, anos, await TitularesAsync(owner, dados, ct), ct);
-        var plano = await PlanearAsync(owner, dados, anos, planosAno, partes, seguir: true, ct);
+        var plano = await PlanearAsync(owner, dados, anos, planosAno, partes, seguir: true, opcoes.CriarOperadores, ct);
         var aImportar = plano.Linhas.Where(l => l.Conflito is null && l.Anos.Count > 0).ToList();
+
+        // 0) Relatório de alterações: a folha comparada com os planos em vigor, antes de qualquer alteração.
+        var relatorio = partes == PartesPlano.Paragens ? null : await CompararAsync(importacao, dados, anos, plano, modo, partes, opcoes, tempoEmbarque, ct);
+        if (relatorio is not null && opcoes.Assinatura is { Length: > 0 } vista && vista != relatorio.Assinatura)
+            throw new InvalidDataException("Os planos em vigor ou o ficheiro mudaram desde que o relatório de alterações foi mostrado. Reveja o relatório e aplique de novo.");
+        var planosAntes = relatorio is null ? [] : await planos.EmVigorAsync(null, plano.Operadores.Values.Where(o => o.Id != 0).Select(PlanoOperacao.Titular).Distinct().ToList(), ct);
 
         // 1) Operadores em falta (os existentes não são alterados)
         var operadoresNovos = 0;
@@ -233,6 +298,13 @@ public class ExcelImportService(ApplicationDbContext db, IOptions<GtfsOptions> o
             planosPorTitular[alvo] = await planos.ResolverAsync(new DestinoPlano(modo, alvo.Ano, null), alvo.Titular,
                 $"importação Excel #{importacao.Id} \"{importacao.Nome}\"", ct);
         if (aImportar.Count > 0) importacao.AnoPlano = anos[0];
+        // Substituição: o plano que estava em vigor vai para o caixote de lixo, de onde pode ser reposto.
+        var noLixo = new List<PlanoOperacao>();
+        foreach (var anterior in modo != ModoPlano.Substituir ? [] : planosPorTitular.Values.Select(p => p.Anterior).OfType<PlanoOperacao>().Distinct().ToList())
+        {
+            await planos.MoverParaLixoAsync(anterior, ct);
+            noLixo.Add(anterior);
+        }
 
         var idsExistentes = aImportar.SelectMany(l => l.Existentes.Values).Select(c => c.Id).ToList();
         var manuais = await geracao.DiasManuaisAsync(idsExistentes, ct);
@@ -263,7 +335,12 @@ public class ExcelImportService(ApplicationDbContext db, IOptions<GtfsOptions> o
         // Declarações (id_DCP): Ano.Numero.Versao; sem ano no ficheiro, vale o (primeiro) ano do calendário da folha.
         var anoDcp = anos[0];
         var declaracoes = new Dictionary<(int, int), Declaracao>();
+        var declaracoesExistentes = new Dictionary<(int, int), Declaracao?>();
+        // Circulação do plano substituído → a que a substitui, para passar o que lhe está associado.
+        var substituidas = new List<(int Antes, Circulacao Depois)>();
         var ticPorOperador = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        // Circulações que passam para outro operador do mesmo grupo, para o registo.
+        var mudamOperador = new List<string>();
         foreach (var (linha, ano) in aImportar.SelectMany(l => l.Anos.Select(a => (l, a))))
         {
             var x = linha.Excel;
@@ -271,15 +348,23 @@ public class ExcelImportService(ApplicationDbContext db, IOptions<GtfsOptions> o
             var horas = HorarioRegras.Preencher(x.Chegada, x.Partida, tempoEmbarque);
             var existente = linha.Existentes.GetValueOrDefault(ano);
             var c = existente;
+            // Na substituição, a circulação do plano anterior a que esta corresponde: herda o que é gerido na aplicação.
+            var antes = existente is null && modo == ModoPlano.Substituir ? relatorio?.Anteriores.GetValueOrDefault((x, ano)) : null;
             if (c is null)
             {
                 c = new Circulacao { OwnerId = owner, ViagemId = x.ViagemId };
+                if (antes is not null)
+                {
+                    (c.Categoria, c.TripIds) = (antes.Categoria, [.. antes.TripIds]);
+                    substituidas.Add((antes.Id, c));
+                }
                 db.Circulacoes.Add(c);
                 novas++;
             }
             tocadas.Add(c);
             if (criar)
             {
+                if (existente is not null && existente.OperadorId != operador.Id) mudamOperador.Add($"{x.ViagemId} ({NomeCurto(existente.Operador!)} → {NomeCurto(operador)})");
                 c.Operador = operador;
                 c.LinhaId = x.LinhaId;
                 c.DesignacaoLinha = x.DesignacaoLinha;
@@ -287,7 +372,15 @@ public class ExcelImportService(ApplicationDbContext db, IOptions<GtfsOptions> o
                 c.Autorizacao = x.Autorizacao;
                 c.AutorizacaoValidade = x.AutorizacaoValidade;
                 c.DeclaracaoCapacidade = x.DeclaracaoCapacidade;
-                if (await numeracao.DeclaracaoDoFicheiroAsync(x.IdDcp, anoDcp, operador,
+                if (opcoes.DeclaracoesDaApp)
+                {
+                    // Mantém-se a associação: o ficheiro não cria declarações nem lhes muda a versão.
+                    if (existente is null && antes?.DeclaracaoId is not null) (c.DeclaracaoId, c.IdDcp) = (antes.DeclaracaoId, antes.IdDcp);
+                    else if (c.DeclaracaoId is null && await numeracao.DeclaracaoExistenteAsync(x.IdDcp, anoDcp, declaracoesExistentes, ct) is { } ja) c.Declaracao = ja;
+                    else if (c.DeclaracaoId is null && relatorio is not null && relatorio.Herdadas.TryGetValue((x, ano), out var herdada)) (c.DeclaracaoId, c.IdDcp) = herdada;
+                    else if (existente is null) c.IdDcp = antes?.IdDcp;
+                }
+                else if (await numeracao.DeclaracaoDoFicheiroAsync(x.IdDcp, anoDcp, operador,
                         $"Importação Excel #{importacao.Id} ({importacao.NomeFicheiro})", declaracoes, ct) is { } dcp)
                     c.Declaracao = dcp;
                 else if (x.IdDcp is not null)
@@ -352,6 +445,8 @@ public class ExcelImportService(ApplicationDbContext db, IOptions<GtfsOptions> o
         importacao.NumCirculacoes = tocadas.Count;
         importacao.NumDias = totalDias;
         await db.SaveChangesAsync(ct);
+        // Pedidos pendentes, viaturas planeadas e serviços registados passam para as circulações que substituem as antigas.
+        var transferidos = await planos.TransferirAssociacoesAsync(substituidas.ToDictionary(s => s.Antes, s => s.Depois.Id), ct);
         await geracao.ConcluirImportacaoAsync(importadas, ct);
         await ConcluirParciaisAsync(parciais, trocas, comCalendario, ct);
         // Outras circulações das mesmas declarações (de outros lotes) ficam com a versão atual.
@@ -363,10 +458,26 @@ public class ExcelImportService(ApplicationDbContext db, IOptions<GtfsOptions> o
         {
             removidas = await Ausentes(importacao.Id, anos, tocadas.Select(c => c.Id).ToList()).ExecuteDeleteAsync(ct);
         }
+        // 6) O relatório fica guardado com a aplicação (na mesma transação).
+        ImportacaoRelatorio? guardado = null;
+        if (relatorio is not null)
+        {
+            guardado = new ImportacaoRelatorio
+            {
+                ImportacaoId = importacao.Id, Utilizador = planos.Utilizador, Modo = modo, Partes = partes, NomeFicheiro = importacao.NomeFicheiro, Sha256 = importacao.Sha256,
+                PlanosAntes = Truncar(string.Join(", ", planosAntes.Where(p => anos.Contains(p.Ano)).Select(p => p.Codigo)), 1000),
+                PlanosDepois = Truncar(string.Join(", ", planosPorTitular.Values.Select(p => p.Codigo)), 1000),
+                Novas = relatorio.Conta(EstadoAlteracao.Nova), Removidas = relatorio.Conta(EstadoAlteracao.Removida), Alteradas = relatorio.Conta(EstadoAlteracao.Alterada),
+                Iguais = relatorio.Conta(EstadoAlteracao.Igual), Conflitos = relatorio.Conta(EstadoAlteracao.Conflito), Conteudo = relatorio.Comprimir()
+            };
+            db.ImportacaoRelatorios.Add(guardado);
+            await db.SaveChangesAsync(ct);
+        }
         await tx.CommitAsync(ct);
 
         var r = new ExcelImportResultado(operadoresNovos, paragensNovas, paragensAtualizadas, novas, tocadas.Count - novas,
-            plano.Linhas.Count(l => l.Conflito is not null), removidas, totalDias, plano.Linhas.Sum(l => l.SemCirculacao));
+            plano.Linhas.Count(l => l.Conflito is not null), removidas, totalDias, plano.Linhas.Sum(l => l.SemCirculacao), guardado?.Id,
+            noLixo.Select(p => p.Codigo).ToList());
         await log.LogAsync(CategoriaRegisto.Importacao, "Importação Excel",
             $"Importação #{importacao.Id} \"{importacao.Nome}\" ({importacao.NomeFicheiro}) aplicada"
             + (partes == PartesPlano.Todas ? "" : $" (só {partes.Descrever()})")
@@ -374,7 +485,13 @@ public class ExcelImportService(ApplicationDbContext db, IOptions<GtfsOptions> o
             + $"paragens {r.ParagensNovas} novas / {r.ParagensAtualizadas} atualizadas; circulações {r.CirculacoesNovas} novas / "
             + $"{r.CirculacoesAtualizadas} atualizadas / {r.Ignoradas} ignoradas (conflito) / {r.Removidas} removidas"
             + (r.SemCirculacao > 0 ? $" / {r.SemCirculacao} sem circulação no plano" : "") + $"; {r.Dias} dias de calendário"
-            + (dados.Inicio is { } i ? $" ({i:dd/MM/yyyy}–{dados.Fim:dd/MM/yyyy})." : "."),
+            + (dados.Inicio is { } i ? $" ({i:dd/MM/yyyy}–{dados.Fim:dd/MM/yyyy})." : ".")
+            + (mudamOperador.Count > 0 ? $" Mudam de operador, dentro do grupo: {string.Join(", ", mudamOperador.Take(MaxConflitos))}{(mudamOperador.Count > MaxConflitos ? $" e mais {mudamOperador.Count - MaxConflitos}" : "")}." : "")
+            + (noLixo.Count > 0 ? $" Planos substituídos, no caixote de lixo: {string.Join(", ", noLixo.Select(p => p.Codigo))}." : "")
+            + (guardado is not null ? $" Relatório de alterações #{guardado.Id}: {guardado.Novas} novas, {guardado.Removidas} que {(modo == ModoPlano.Substituir ? "deixam de existir" : "só estão no plano")}, "
+                + $"{guardado.Alteradas} alteradas, {guardado.Iguais} iguais." : "")
+            + (transferidos.Total > 0 ? $" Passaram para as circulações novas: {transferidos.Pedidos} pedido(s) pendente(s), {transferidos.Viaturas} viatura(s) planeada(s) e {transferidos.Servicos} serviço(s) registado(s)." : "")
+            + (opcoes.DeclaracoesDaApp ? " Declarações: associação mantida (geridas na aplicação)." : ""),
             r.Ignoradas > 0 ? NivelRegisto.Aviso : NivelRegisto.Info, ownerId: owner);
         return r;
     }
@@ -465,13 +582,12 @@ public class ExcelImportService(ApplicationDbContext db, IOptions<GtfsOptions> o
     }
 
     /// <param name="planosAno">Planos existentes de destino (Id → ano).</param>
-    private async Task<Plano> PlanearAsync(string ownerId, ExcelDados dados, IReadOnlyList<int> anos, Dictionary<int, int> planosAno, PartesPlano partes, bool seguir, CancellationToken ct)
+    private async Task<Plano> PlanearAsync(string ownerId, ExcelDados dados, IReadOnlyList<int> anos, Dictionary<int, int> planosAno, PartesPlano partes, bool seguir,
+        bool criarOperadores, CancellationToken ct)
     {
         var criar = partes.HasFlag(PartesPlano.Circulacoes);
         var servico = partes & PartesPlano.Servico;
-        var nifs = dados.Circulacoes.Select(c => c.Nif).Where(n => n.Length > 0).Distinct().ToList();
-        var operadores = (await Seguir(db.Operadores.Where(o => o.OwnerId == ownerId && nifs.Contains(o.Nif!)), seguir).ToListAsync(ct))
-            .ToDictionary(o => o.Nif!, StringComparer.OrdinalIgnoreCase);
+        var operadores = await OperadoresDaFolhaAsync(ownerId, dados, seguir, ct);
 
         var codigos = dados.Paragens.Keys
             .Concat(dados.Circulacoes.SelectMany(c => c.Percurso.Append(c.OrigemCodigo).Append(c.DestinoCodigo)).Where(p => p is not null).Select(p => p!))
@@ -482,7 +598,7 @@ public class ExcelImportService(ApplicationDbContext db, IOptions<GtfsOptions> o
         var consulta = db.Circulacoes.Where(c => c.OwnerId == ownerId && ids.Contains(c.ViagemId));
         // Só as circulações dos planos de destino (e, ao importar circulações, as antigas sem plano, que passam para o plano do seu operador).
         var planoIds = planosAno.Keys.ToList();
-        var candidatas = (await (seguir ? (IQueryable<Circulacao>)consulta.Include(c => c.Horarios).ThenInclude(h => h.Percurso) : consulta.AsNoTracking().Include(c => c.Horarios))
+        var candidatas = (await (seguir ? (IQueryable<Circulacao>)consulta.Include(c => c.Operador).Include(c => c.Horarios).ThenInclude(h => h.Percurso) : consulta.AsNoTracking().Include(c => c.Operador).Include(c => c.Horarios))
             .Where(c => (criar && c.PlanoOperacaoId == null) || planoIds.Contains(c.PlanoOperacaoId!.Value)).ToListAsync(ct)).ToLookup(c => c.ViagemId);
 
         var linhas = new List<Linha>(dados.Circulacoes.Count);
@@ -500,6 +616,8 @@ public class ExcelImportService(ApplicationDbContext db, IOptions<GtfsOptions> o
                 anosLinha = existentes.Keys.Order().ToList();
             }
             var conflito = x.Erro;
+            if (conflito is null && criar && !criarOperadores && !operadores.ContainsKey(x.Nif))
+                conflito = $"o operador com o NIF {x.Nif} não existe na aplicação: crie-o em Operadores (ou corrija o NIF) ou escolha criar os operadores em falta";
             // A antiga sem plano passa para o primeiro ano que ainda não tem circulação.
             if (candidatas[x.ViagemId].FirstOrDefault(c => c.PlanoOperacaoId is null) is { } semPlano
                 && anosLinha.Where(a => !existentes.ContainsKey(a)).Select(a => (int?)a).FirstOrDefault() is { } livre)
@@ -520,8 +638,9 @@ public class ExcelImportService(ApplicationDbContext db, IOptions<GtfsOptions> o
                         : $"paragem(ns) {string.Join(", ", emFalta)} ainda não existe(m): importe também as paragens";
                 else if (servico != PartesPlano.Nenhuma && !partes.HasFlag(PartesPlano.Horarios) && existentes.Values.Any(e => e.Horarios.Count == 0))
                     conflito = "a circulação não tem horário: importe também os horários";
-                else if (existentes.Values.Any(e => !operadores.TryGetValue(x.Nif, out var o) || o.Id != e.OperadorId))
-                    conflito = "já existe uma circulação com este ID de viagem noutro operador";
+                // Dentro do mesmo grupo (o plano é comum), a circulação passa para o operador da folha.
+                else if (existentes.Values.Any(e => !operadores.TryGetValue(x.Nif, out var o) || PlanoOperacao.Titular(o) != PlanoOperacao.Titular(e.Operador!)))
+                    conflito = "já existe uma circulação com este ID de viagem noutro operador, que não é do mesmo grupo";
             }
             linhas.Add(new Linha(x, anosLinha, conflito is null ? existentes : [], conflito, semCirculacao));
         }
@@ -536,6 +655,10 @@ public class ExcelImportService(ApplicationDbContext db, IOptions<GtfsOptions> o
         var proprias = Operador.SplitStopIds(operador.GtfsParagensTic);
         return proprias.Count > 0 ? proprias : options.Value.ParagensTicPorOmissao;
     }
+
+    private static string NomeCurto(Operador o) => o.Abreviatura ?? o.Designacao;
+
+    private static string? Truncar(string? s, int max) => s is null || s.Length <= max ? s : s[..max];
 
     private static bool Difere(Paragem e, ExcelParagem x) =>
         e.Nome != x.Nome || e.Latitude != x.Latitude || e.Longitude != x.Longitude;

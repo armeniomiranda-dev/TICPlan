@@ -1,0 +1,63 @@
+@model DateOnly
+@{
+    ViewData["Title"] = "Histórico de matrículas";
+    var plano = (List<MatriculaD1>)ViewBag.Plano;
+    var registos = (List<MatriculaRegisto>)ViewBag.Registos;
+}
+<div class="page-header">
+    <h1>Histórico de matrículas</h1>
+    <form method="get" class="d-flex gap-2 align-items-center">
+        <label class="small" for="data">Dia</label>
+        <input id="data" name="data" type="date" class="form-control form-control-sm" value="@Model.ToString("yyyy-MM-dd")" onchange="this.form.submit()" />
+        <a class="btn btn-sm btn-outline-secondary text-nowrap" asp-action="Index" asp-route-data="@Model.ToString("yyyy-MM-dd")">Página do dia</a>
+    </form>
+</div>
+<p class="text-body-secondary small">Cada dia fica guardado durante @ViewBag.RetencaoAnos anos, mesmo que o plano de operação seja substituído.</p>
+
+<h2 class="h5">Plano do dia <span class="badge text-bg-light">@plano.Count(p => p.RetiradoEm is null) serviços, @plano.Count(p => p.RetiradoEm is null && p.Matricula is not null) com matrícula</span></h2>
+@if (plano.Count == 0)
+{
+    <p class="text-body-secondary">Não há plano guardado para este dia.</p>
+}
+else
+{
+    <div class="table-responsive mb-4" style="max-height: 55vh;">
+        <table class="table table-sm table-hover align-middle mb-0">
+            <thead class="table-light sticky-top"><tr><th scope="col">Entrada</th><th scope="col">Saída</th><th scope="col">Operador</th><th scope="col">Viagem</th><th scope="col">ID TIC</th><th scope="col">Origem → Destino</th><th scope="col">Matrícula</th><th scope="col">Desdobramentos</th></tr></thead>
+            <tbody>
+                @foreach (var p in plano)
+                {
+                    <tr class="@(p.RetiradoEm is null ? "" : "text-decoration-line-through text-body-secondary")" title="@(p.RetiradoEm is null ? null : "Deixou de se realizar neste dia")">
+                        <td>@p.Entrada.ToString("HH:mm")</td><td>@p.Saida.ToString("HH:mm")</td><td>@p.Operador</td><td>@p.ViagemId</td><td>@p.IdTic</td>
+                        <td class="small">@(p.Origem ?? "—") → @(p.Destino ?? "—")</td>
+                        <td class="font-monospace">@(p.Matricula ?? "—")</td><td class="font-monospace">@string.Join(", ", p.Desdobramentos)</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+<h2 class="h5">Alterações</h2>
+@if (registos.Count == 0)
+{
+    <p class="text-body-secondary">Não há alterações registadas para este dia.</p>
+}
+else
+{
+    <div class="table-responsive">
+        <table class="table table-sm">
+            <thead class="table-light"><tr><th scope="col">Quando</th><th scope="col">Viagem</th><th scope="col">Ação</th><th scope="col">Matrícula</th><th scope="col">Tipo</th><th scope="col">Por</th><th scope="col">Origem</th></tr></thead>
+            <tbody>
+                @foreach (var r in registos)
+                {
+                    <tr>
+                        <td>@r.RegistadoEm.ToLocalTime().ToString("dd/MM/yyyy HH:mm:ss")</td><td>@r.ViagemId</td><td>@r.Acao.DisplayName()</td>
+                        <td class="font-monospace">@r.Matricula</td><td>@(r.Desdobramento ? "Desdobramento" : "Principal")</td>
+                        <td>@r.Utilizador</td><td>@r.Origem.DisplayName()@(r.ApiCliente is null ? "" : $" ({r.ApiCliente})")</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}

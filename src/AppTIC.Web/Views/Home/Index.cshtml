@@ -48,6 +48,16 @@
 
 @if (User.IsInRole(Roles.Admin))
 {
+    <div class="card mb-4" id="planoResumo" data-url="@Url.Action("VisaoGeralPlano")" data-detalhe="@Url.Action("Index", "PlanosOperacao")">
+        <div class="card-header d-flex flex-wrap gap-2 align-items-center">
+            <span class="me-auto"><i class="bi bi-speedometer2"></i> Plano de operação <span class="text-muted small" data-sub></span></span>
+            <select class="form-select form-select-sm w-auto" aria-label="Ano do plano" data-anos hidden></select>
+            <a class="btn btn-sm btn-outline-primary" asp-controller="PlanosOperacao" asp-action="Index" data-ligacao>Ver em detalhe</a>
+        </div>
+        <div class="card-body" aria-live="polite" data-corpo>
+            <div class="text-muted small"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span> A calcular a visão geral…</div>
+        </div>
+    </div>
     <div class="card mb-4">
         <div class="card-header d-flex flex-wrap gap-2 justify-content-between align-items-center">
             <span><i class="bi bi-bar-chart"></i> Ocupação do terminal <span class="text-muted small">(veículos que já chegaram e ainda não partiram, por 15 minutos)</span></span>
@@ -165,6 +175,7 @@
 @section Scripts {
     @if (User.IsInRole(Roles.Admin))
     {
+        <script src="~/js/plano-resumo.js" asp-append-version="true"></script>
         <script>
             (function () {
                 ej.charts.Chart.Inject(ej.charts.ColumnSeries, ej.charts.Category, ej.charts.Tooltip);

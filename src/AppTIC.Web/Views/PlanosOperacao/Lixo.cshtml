@@ -10,7 +10,8 @@
 
 <p class="text-muted small">
     Planos apagados. As suas circulações não aparecem na aplicação, mas continuam guardadas: pode <strong>restaurar</strong> o plano
-    (fica em vigor se o operador/grupo não tiver outro plano em vigor nesse ano; senão fica "Substituído") ou <strong>apagar definitivamente</strong>
+    (fica em vigor se o operador/grupo não tiver outro plano em vigor nesse ano; senão fica "Substituído"), <strong>repor em vigor</strong>
+    (troca com o plano que está em vigor, que passa para aqui e pode voltar a ser reposto; é assim que se desfaz uma substituição) ou <strong>apagar definitivamente</strong>
     — elimina as circulações do plano (com calendário, percurso, horas no TIC e pedidos) e as importações GTFS do plano.
     As importações Excel mantêm-se, porque podem ter circulações de outros operadores. Não pode ser desfeito.
 </p>
@@ -40,6 +41,10 @@
                     <td class="text-end text-nowrap">
                         <form method="post" asp-action="Restaurar" asp-route-id="@p.Id" class="d-inline">
                             <button type="submit" class="btn btn-sm btn-outline-success" title="Restaurar"><i class="bi bi-arrow-counterclockwise"></i> Restaurar</button>
+                        </form>
+                        <form method="post" asp-action="Repor" asp-route-id="@p.Id" class="d-inline" data-desativar="true"
+                              data-confirmar="Repor em vigor o plano @p.Codigo? O plano que o operador/grupo tem em vigor em @p.Ano deixa de estar em vigor e vem para o caixote de lixo (pode ser reposto).">
+                            <button type="submit" class="btn btn-sm btn-success" title="Repor em vigor, trocando com o plano em vigor"><i class="bi bi-arrow-left-right"></i> Repor em vigor</button>
                         </form>
                         <button type="button" class="btn btn-sm btn-danger" title="Apagar definitivamente"
                                 onclick="appTic.postConfirm('@Url.Action("EliminarDefinitivamente", new { id = p.Id })', 'Apagar DEFINITIVAMENTE o plano @p.Codigo, com @r.Circulacoes circulação(ões) e @r.Importacoes importação(ões)? Esta operação não pode ser desfeita.')">

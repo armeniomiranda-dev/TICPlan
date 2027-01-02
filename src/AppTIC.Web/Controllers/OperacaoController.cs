@@ -38,8 +38,7 @@ public class OperacaoController(OperacaoService operacao, ApplicationDbContext d
     {
         if (LerData(data) is not { } dia) return BadRequest("Data inválida.");
         Response.Headers.CacheControl = "no-store";
-        var prazo = d1.Prazo(dia);
-        return Camel(new { prazo = prazo.ToString("yyyy-MM-ddTHH:mm"), terminou = DateTime.Now > prazo, operadores = await d1.EnvioAsync(dia, ct) });
+        return Camel(new { antecedencia = d1.AntecedenciaMinutos, operadores = await d1.EnvioAsync(dia, ct) });
     }
 
     public record PedidoMatricula(string Data, int CirculacaoId, string Matricula);

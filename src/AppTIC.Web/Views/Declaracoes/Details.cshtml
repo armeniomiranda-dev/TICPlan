@@ -2,13 +2,14 @@
 @{
     ViewData["Title"] = $"Declaração {Model.Codigo}";
     var isAdmin = User.IsInRole(Roles.Admin);
-    var circulacoes = (List<DeclaracaoAnoCirculacaoRow>)ViewBag.Circulacoes;
+    var circulacoes = (List<DeclaracaoServico>)ViewBag.Circulacoes;
     var operadores = ViewBag.Operadores as List<LookupItem> ?? [];
     var circulacoesOperador = ViewBag.CirculacoesOperador as List<CirculacaoOpcao> ?? [];
     var encerrada = Model.Renovacao is not null;
     // Só se gere uma declaração em vigor (as renovadas ficam para consulta).
     var gerir = isAdmin && !encerrada;
-    string D(DateTime? d) => d?.ToString("dd/MM/yyyy") ?? "–";
+    string D(DateOnly d) => d.ToString("dd/MM/yyyy");
+    string H(TimeOnly? h) => h?.ToString("HH:mm") ?? "–";
 }
 <div class="page-header">
     <h1>Declaração <span class="text-primary font-monospace">@Model.Codigo</span></h1>
@@ -53,31 +54,67 @@
             </div>
             <div class="table-responsive">
                 <table class="table table-sm align-middle small mb-0">
-                    <thead><tr><th>ID de viagem</th><th>ID TIC</th><th>Operador</th><th>Linha</th><th>Chegada</th><th>Partida</th><th>Período em @Model.Ano</th><th></th></tr></thead>
-                    <tbody>
-                        @foreach (var c in circulacoes)
-                        {
-                            <tr>
-                                <td><a asp-controller="Circulacoes" asp-action="Details" asp-route-id="@c.CirculacaoId">@c.ViagemId</a></td>
+                    <thead><tr><th></th><th>ID de viagem</th><th>ID TIC</th><th>Operador</th><th>Linha</th><th></th></tr></thead>
+                    @foreach (var c in circulacoes)
+                    {
+                        <tbody>
+                            <tr class="table-light">
+                                <td style="width: 2rem">
+                                    <button type="button" class="btn btn-sm btn-link p-0 dcp-abrir" data-bs-toggle="collapse" data-bs-target="#horarios@(c.CirculacaoId)"
+                                            aria-expanded="true" aria-controls="horarios@(c.CirculacaoId)" aria-label="Horários da circulação @c.ViagemId"><i class="bi bi-chevron-down"></i></button>
+                                </td>
+                                <td class="fw-bold"><a asp-controller="Circulacoes" asp-action="Details" asp-route-id="@c.CirculacaoId">@c.ViagemId</a></td>
                                 <td class="font-monospace">@(c.IdTic ?? "–")</td>
                                 <td>@c.Operador</td>
                                 <td>@c.LinhaId @c.DesignacaoLinha</td>
-                                <td class="fw-bold">@(c.Chegada ?? "–")</td>
-                                <td class="fw-bold">@(c.Partida ?? "–")</td>
-                                <td class="text-nowrap">@D(c.Primeiro) a @D(c.Ultimo)</td>
                                 <td class="text-end">
                                     @if (gerir)
                                     {
                                         <form asp-action="RetirarCirculacao" asp-route-id="@Model.Id" asp-route-circulacaoId="@c.CirculacaoId" method="post"
-                                              data-confirmar="Retirar a circulação desta declaração?">
+                                              data-confirmar="Retirar a circulação desta declaração, nos planos de todos os anos?">
                                             <button class="btn btn-sm btn-link text-danger p-0" title="Retirar da declaração"><i class="bi bi-x-lg"></i></button>
                                         </form>
                                     }
                                 </td>
                             </tr>
-                        }
-                        @if (circulacoes.Count == 0) { <tr><td colspan="8" class="text-muted">Sem circulações.</td></tr> }
-                    </tbody>
+                            <tr>
+                                <td class="p-0 border-0"></td>
+                                <td colspan="5" class="p-0 border-0">
+                                    <div class="collapse show" id="horarios@(c.CirculacaoId)">
+                                        <table class="table table-sm align-middle mb-2">
+                                            <thead><tr class="text-muted"><th>Chegada</th><th>Partida</th><th>Percurso</th><th>trip_id</th><th>Período</th></tr></thead>
+                                            <tbody>
+                                                @foreach (var h in c.Horarios)
+                                                {
+                                                    <tr>
+                                                        <td class="@(h.Calculada == HoraCalculada.Chegada ? "text-muted" : "fw-bold")" title="@(h.Calculada == HoraCalculada.Chegada ? "Calculada com o tempo de embarque: a linha inicia no TIC" : null)">@H(h.Chegada)</td>
+                                                        <td class="@(h.Calculada == HoraCalculada.Partida ? "text-muted" : "fw-bold")" title="@(h.Calculada == HoraCalculada.Partida ? "Calculada com o tempo de desembarque: a linha termina no TIC" : null)">@H(h.Partida)</td>
+                                                        <td>
+                                                            @if (h.Percurso.Count == 0) { <span class="text-muted">sem paragens</span> }
+                                                            else
+                                                            {
+                                                                <details>
+                                                                    <summary>@h.Percurso.Count paragem(ns), até @h.Percurso[^1]</summary>
+                                                                    <ol class="mb-0">@foreach (var p in h.Percurso) { <li>@p</li> }</ol>
+                                                                </details>
+                                                            }
+                                                        </td>
+                                                        <td class="font-monospace text-break">@(h.TripId ?? "–")</td>
+                                                        <td class="text-nowrap">
+                                                            @foreach (var (de, ate) in h.Periodos) { <div>@D(de) a @D(ate)</div> }
+                                                            @if (h.Periodos.Count == 0) { <span class="text-muted">sem dias@(h.AnoPlano is { } a ? $" em {a}" : "")</span> } else { <span class="text-muted">@h.Dias dia(s)</span> }
+                                                        </td>
+                                                    </tr>
+                                                }
+                                                @if (c.Horarios.Count == 0) { <tr><td colspan="5" class="text-muted">Sem horários.</td></tr> }
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </td>
+                            </tr>
+                        </tbody>
+                    }
+                    @if (circulacoes.Count == 0) { <tbody><tr><td colspan="6" class="text-muted">Sem circulações.</td></tr></tbody> }
                 </table>
             </div>
             @if (gerir)

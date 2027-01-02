@@ -1,0 +1,104 @@
+@* Relatório de alterações: o ficheiro comparado com os planos em vigor. ViewData["Guardado"]: relatório de uma aplicação já feita. *@
+@model RelatorioAlteracoes
+@{
+    var guardado = ViewData["Guardado"] is true;
+    var substituir = Model.Modo == ModoPlano.Substituir;
+    var removidas = Model.Conta(EstadoAlteracao.Removida);
+    string Verbo(string futuro, string passado) => guardado ? passado : futuro;
+    var linhas = Model.Linhas.Select(l => new
+    {
+        Estado = l.Estado.Descrever(substituir), Classe = l.Estado.Classe(), l.Ano, l.Operador, l.ViagemId, l.ViagemIdAntes, l.IdTic, l.Linha, l.Diferencas,
+        l.HorarioAntes, l.HorarioDepois, l.DiasAntes, l.DiasDepois, Mais = l.DiasNovos.Count, Menos = l.DiasRetirados.Count,
+        DiasNovos = RelatorioAlteracoes.DescreverDias(l.DiasNovos, 24), DiasRetirados = RelatorioAlteracoes.DescreverDias(l.DiasRetirados, 24),
+        l.PercursoAntes, l.PercursoDepois, l.Dcp, Dados = string.Join("; ", l.Dados), Notas = string.Join("; ", l.Notas)
+    }).ToList();
+}
+<p class="text-muted small">
+    O ficheiro comparado com @(Model.Planos.Count == 0 ? "os planos em vigor (não há nenhum dos operadores da folha nestes anos: é tudo novo)" : $"{(Model.Planos.Count == 1 ? "o plano" : "os planos")} em vigor {string.Join(", ", Model.Planos)}"),
+    @Verbo("no estado em que está agora", "no estado em que estava imediatamente antes da aplicação").
+    A correspondência é pelo <strong>ID de viagem</strong>@(substituir ? " e, para as que sobram, pelo ID TIC" : "").
+    Comparam-se as horas reais no TIC, o percurso a partir do TIC e os dias do <strong>período coincidente</strong>
+    @if (Model.De is { } de)
+    {
+        <span>(<strong>@de.ToString("dd/MM/yyyy") – @Model.Ate?.ToString("dd/MM/yyyy")</strong>: o que o calendário do ficheiro,
+            @Model.FicheiroInicio?.ToString("dd/MM/yyyy") – @Model.FicheiroFim?.ToString("dd/MM/yyyy"), e o do plano,
+            @Model.PlanoInicio?.ToString("dd/MM/yyyy") – @Model.PlanoFim?.ToString("dd/MM/yyyy"), têm em comum).</span>
+    }
+    else
+    {
+        <span>(não há dias em comum).</span>
+    }
+    @if (substituir)
+    {
+        <span>@Verbo("Ao aplicar, os planos substituídos vão", "Os planos substituídos foram") para o <a asp-controller="PlanosOperacao" asp-action="Lixo">caixote de lixo</a>, de onde podem ser repostos em vigor.</span>
+    }
+</p>
+
+<div class="row g-3 mb-3 small">
+    <div class="col-md-3"><div class="card h-100"><div class="card-body">
+        <div class="text-muted">Circulações</div>
+        <span class="badge @EstadoAlteracao.Nova.Classe()">@Model.Conta(EstadoAlteracao.Nova) novas</span>
+        <span class="badge @EstadoAlteracao.Removida.Classe()">@removidas @(substituir ? Verbo("deixam de existir", "deixaram de existir") : "só no plano")</span>
+        <div class="form-text">@(substituir ? "" : removidas > 0 ? "As que só estão no plano mantêm-se." : "")</div>
+    </div></div></div>
+    <div class="col-md-3"><div class="card h-100"><div class="card-body">
+        <div class="text-muted">Nos dois</div>
+        <span class="badge @EstadoAlteracao.Alterada.Classe()">@Model.Conta(EstadoAlteracao.Alterada) alteradas</span>
+        <span class="badge @EstadoAlteracao.Igual.Classe()">@Model.Conta(EstadoAlteracao.Igual) iguais</span>
+        @if (Model.Conta(EstadoAlteracao.Conflito) is > 0 and var conflitos)
+        {
+            <span class="badge @EstadoAlteracao.Conflito.Classe()">@conflitos não importadas</span>
+        }
+    </div></div></div>
+    <div class="col-md-3"><div class="card h-100"><div class="card-body">
+        <div class="text-muted">O que muda nas alteradas</div>
+        <strong>@Model.Conta(l => l.MudaHorario)</strong> horário · <strong>@Model.Conta(l => l.MudaCalendario)</strong> calendário ·
+        <strong>@Model.Conta(l => l.MudaPercurso)</strong> percurso · <strong>@Model.Conta(l => l.MudaDados)</strong> dados
+    </div></div></div>
+    <div class="col-md-3"><div class="card h-100"><div class="card-body">
+        <div class="text-muted">Dias no período coincidente</div>
+        <strong class="text-success">+@Model.DiasNovos.ToString("N0")</strong> acrescentados ·
+        <strong class="text-danger">−@Model.DiasRetirados.ToString("N0")</strong> retirados
+    </div></div></div>
+</div>
+
+@if (Model.Avisos.Count > 0)
+{
+    <div class="alert alert-warning small">
+        <ul class="mb-0">
+            @foreach (var a in Model.Avisos) { <li>@a</li> }
+        </ul>
+    </div>
+}
+
+<script id="altEstadoTemplate" type="text/x-template">
+    <span class="badge ${Classe}">${Estado}</span>
+</script>
+<ejs-grid id="gridAlteracoes" dataSource="@linhas" allowPaging="true" allowSorting="true" allowFiltering="true" allowExcelExport="true"
+          allowResizing="true" allowTextWrap="true" toolbar="@(new List<string> { "Search", "ExcelExport" })" toolbarClick="appTic.gridToolbarClick">
+    <e-grid-filtersettings type="Excel"></e-grid-filtersettings>
+    <e-grid-pagesettings pageSize="25"></e-grid-pagesettings>
+    <e-grid-columns>
+        <e-grid-column field="Estado" headerText="Resultado" template="#altEstadoTemplate" width="135"></e-grid-column>
+        <e-grid-column field="Operador" headerText="Operador" width="150"></e-grid-column>
+        <e-grid-column field="ViagemId" headerText="ID de viagem" width="125"></e-grid-column>
+        <e-grid-column field="IdTic" headerText="ID TIC" width="90"></e-grid-column>
+        <e-grid-column field="Linha" headerText="Linha" width="200"></e-grid-column>
+        <e-grid-column field="Diferencas" headerText="O que muda" width="150"></e-grid-column>
+        <e-grid-column field="HorarioAntes" headerText="Horário no plano" width="150"></e-grid-column>
+        <e-grid-column field="HorarioDepois" headerText="Horário no ficheiro" width="150"></e-grid-column>
+        <e-grid-column field="DiasAntes" headerText="Dias plano" textAlign="Right" width="100"></e-grid-column>
+        <e-grid-column field="DiasDepois" headerText="Dias ficheiro" textAlign="Right" width="105"></e-grid-column>
+        <e-grid-column field="Mais" headerText="+ dias" textAlign="Right" width="85"></e-grid-column>
+        <e-grid-column field="Menos" headerText="− dias" textAlign="Right" width="85"></e-grid-column>
+        <e-grid-column field="DiasNovos" headerText="Dias acrescentados" width="220"></e-grid-column>
+        <e-grid-column field="DiasRetirados" headerText="Dias retirados" width="220"></e-grid-column>
+        <e-grid-column field="PercursoAntes" headerText="Percurso no plano" width="200"></e-grid-column>
+        <e-grid-column field="PercursoDepois" headerText="Percurso no ficheiro" width="200"></e-grid-column>
+        <e-grid-column field="Dcp" headerText="Declaração" width="115"></e-grid-column>
+        <e-grid-column field="Dados" headerText="Dados que mudam" width="300"></e-grid-column>
+        <e-grid-column field="Notas" headerText="Notas" width="340"></e-grid-column>
+        <e-grid-column field="ViagemIdAntes" headerText="ID de viagem no plano" width="150" visible="false"></e-grid-column>
+        <e-grid-column field="Ano" headerText="Ano" textAlign="Right" width="80" visible="@(Model.Linhas.Select(l => l.Ano).Distinct().Count() > 1)"></e-grid-column>
+    </e-grid-columns>
+</ejs-grid>

@@ -15,7 +15,12 @@ public record GtfsRota(string RouteId, string? Linha, string? Designacao);
 /// (hora menor que a chegada) fica no dia seguinte, como no resto da aplicação.
 /// </summary>
 public record GtfsViagem(string TripId, string RouteId, string ServiceId, IReadOnlyList<string> Paragens,
-    TimeOnly? Chegada, TimeOnly? Partida, int DiasDesvio);
+    TimeOnly? Chegada, TimeOnly? Partida, int DiasDesvio)
+{
+    /// <summary>arrival_time e departure_time na paragem do TIC, tal como no stop_times: segundos desde o início do dia de serviço, no fuso da agência.</summary>
+    public int? SegundosChegadaTic { get; init; }
+    public int? SegundosPartidaTic { get; init; }
+}
 
 /// <summary>Conteúdo do GTFS filtrado TIC, pronto a importar.</summary>
 public class GtfsDadosImportacao
@@ -24,6 +29,9 @@ public class GtfsDadosImportacao
     public Dictionary<string, GtfsRota> Rotas { get; } = new(StringComparer.Ordinal);
     public List<GtfsViagem> Viagens { get; } = [];
     public List<string> Avisos { get; } = [];
+
+    /// <summary>agency_timezone: fuso das horas do stop_times.</summary>
+    public string? FusoHorario { get; set; }
 
     /// <summary>Datas (dias de serviço) de cada service_id, de calendar.txt + calendar_dates.txt.</summary>
     public Dictionary<string, SortedSet<DateOnly>> Servicos { get; } = new(StringComparer.Ordinal);
@@ -324,6 +332,9 @@ public class GtfsImportService(ApplicationDbContext db, GtfsFeedService gtfs, Pl
             .GroupBy(e => e.Name.ToLowerInvariant()).ToDictionary(g => g.Key, g => g.First());
         ZipArchiveEntry? Entry(string name) => entries.GetValueOrDefault(name);
 
+        if (Entry("agency.txt") is { } agency)
+            GtfsTicFilter.ForEachRow(agency, row => dados.FusoHorario ??= row.Get("agency_timezone"));
+
         if (Entry("stops.txt") is { } stops)
             GtfsTicFilter.ForEachRow(stops, row =>
             {
@@ -375,7 +386,11 @@ public class GtfsImportService(ApplicationDbContext db, GtfsFeedService gtfs, Pl
             var (hPartida, dPartida) = partida ?? (null, 0);
             var (hChegada, dChegada) = chegada ?? (null, 0);
             // O dia da circulação é o da chegada ao TIC: chega às 23:50 e parte às 24:20 → dia de serviço, partida no dia seguinte.
-            dados.Viagens.Add(new GtfsViagem(tripId, routeId, serviceId, paragens, hChegada, hPartida, chegada is not null ? dChegada : dPartida));
+            dados.Viagens.Add(new GtfsViagem(tripId, routeId, serviceId, paragens, hChegada, hPartida, chegada is not null ? dChegada : dPartida)
+            {
+                SegundosChegadaTic = Segundos(list[noTic[0]].Chegada) ?? Segundos(list[noTic[0]].Partida),
+                SegundosPartidaTic = Segundos(list[noTic[^1]].Partida) ?? Segundos(list[noTic[^1]].Chegada)
+            });
         }
 
         LerCalendario(dados, Entry("calendar.txt"), Entry("calendar_dates.txt"));
@@ -417,6 +432,9 @@ public class GtfsImportService(ApplicationDbContext db, GtfsFeedService gtfs, Pl
         var seg = partes.Length > 2 && int.TryParse(partes[2], out var x) && x is >= 0 and < 60 ? x : 0;
         return (new TimeOnly(h % 24, m, seg), h / 24);
     }
+
+    private static int? Segundos(string? s) =>
+        Hora(s) is var (hora, dias) && hora is { } h ? dias * 86400 + (int)h.ToTimeSpan().TotalSeconds : null;
 
     private static DateOnly? Data(string? s) =>
         DateOnly.TryParseExact(s, "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : null;

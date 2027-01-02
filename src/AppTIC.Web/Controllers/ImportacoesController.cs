@@ -73,7 +73,21 @@ public class ImportacoesController(ApplicationDbContext db, ImportacaoService im
     /// (<paramref name="feedId"/>; por omissão, o feed mais recente de um operador que conste do ficheiro).
     /// </summary>
     /// <param name="partes">Partes do ficheiro a importar; só conta com <paramref name="escolher"/> (sem ele, todas).</param>
-    public async Task<IActionResult> Details(int id, int? feedId, ModoPlano? modo, PartesPlano[] partes, bool escolher, CancellationToken ct)
+    /// <param name="criarOperadores">Cria os operadores da folha que não existem; sem isto, a folha só se associa aos que já existem.</param>
+    public async Task<IActionResult> Details(int id, int? feedId, ModoPlano? modo, PartesPlano[] partes, bool escolher, bool criarOperadores, CancellationToken ct)
+    {
+        try
+        {
+            return await DetalheAsync(id, feedId, modo, partes, escolher, criarOperadores, ct);
+        }
+        catch (Exception) when (ct.IsCancellationRequested)
+        {
+            // O browser desistiu deste pedido (ex.: outra escolha marcada antes de a página acabar de abrir).
+            return new EmptyResult();
+        }
+    }
+
+    private async Task<IActionResult> DetalheAsync(int id, int? feedId, ModoPlano? modo, PartesPlano[] partes, bool escolher, bool criarOperadores, CancellationToken ct)
     {
         var importacao = await db.Importacoes.Include(i => i.GtfsFeed).Include(i => i.Owner).Include(i => i.PlanoOperacao)
             .FirstOrDefaultAsync(i => i.Id == id, ct);
@@ -85,7 +99,11 @@ public class ImportacoesController(ApplicationDbContext db, ImportacaoService im
             NumCirculacoes = await db.Circulacoes.CountAsync(c => c.ImportacaoId == id, ct),
             Registos = await db.Registos.Where(r => r.Mensagem.StartsWith($"Importação #{id} ")).OrderByDescending(r => r.Id)
                 .Select(r => new RegistoRow(r.Id, r.Data.ToLocalTime(), r.Nivel.ToString(), r.Categoria, r.Acao, r.Mensagem, r.GtfsFeedId, r.UserName, null))
-                .ToListAsync(ct)
+                .ToListAsync(ct),
+            Relatorios = await db.ImportacaoRelatorios.Where(r => r.ImportacaoId == id).OrderByDescending(r => r.Id)
+                .Select(r => new RelatorioResumo(r.Id, r.CriadoEm, r.Utilizador, r.Modo, r.PlanosAntes, r.PlanosDepois, r.Novas, r.Removidas, r.Alteradas, r.Iguais, r.Conflitos))
+                .ToListAsync(ct),
+            CriarOperadores = criarOperadores
         };
         if (importacao.Origem != ImportacaoOrigem.Excel) return View(vm);
         vm.Partes = escolher ? partes.Juntar() : PartesPlano.Todas;
@@ -98,7 +116,11 @@ public class ImportacoesController(ApplicationDbContext db, ImportacaoService im
             vm.Destino = await planos.EscolhaAsync(criar ? modo : ModoPlano.ImportarNoSelecionado, null, importacao.AnoPlano is not null, ExcelImportService.Anos(dados),
                 await excel.AlvosAsync(importacao.OwnerId, dados, ct), true, ct);
             if (!criar) (vm.Destino.SoAtualiza, vm.Destino.CodigosNovos) = (true, []);
-            vm.Preview = await excel.PreverAsync(importacao, dados, vm.Destino.Modo, vm.Partes, ct);
+            var opcoes = new OpcoesExcel(criarOperadores, DeclaracoesDaApp: true);
+            vm.OperadoresDesconhecidos = await excel.OperadoresDesconhecidosAsync(importacao.OwnerId, dados, ct);
+            vm.Preview = await excel.PreverAsync(importacao, dados, vm.Destino.Modo, vm.Partes, ct, opcoes);
+            // O ficheiro comparado com os planos em vigor: revê-se antes de aplicar e fica guardado ao aplicar.
+            if (vm.Partes != PartesPlano.Paragens) vm.Alteracoes = await excel.RelatorioAsync(importacao, dados, vm.Destino.Modo, vm.Partes, opcoes, ct);
             await CompararAsync(vm, dados, feedId, ct);
             if (!criar) vm.Duplicadas = [];
         }
@@ -146,7 +168,8 @@ public class ImportacoesController(ApplicationDbContext db, ImportacaoService im
 
     /// <summary>Aplica (ou volta a aplicar) o ficheiro Excel guardado: cria/atualiza operadores, paragens, circulações e calendário.</summary>
     [HttpPost, ValidateAntiForgeryToken]
-    public async Task<IActionResult> Aplicar(int id, bool removerAusentes, ModoPlano modo, PartesPlano[] partes, CancellationToken ct)
+    /// <param name="assinatura">Assinatura do relatório de alterações mostrado: se os dados mudaram entretanto, não se aplica.</param>
+    public async Task<IActionResult> Aplicar(int id, bool removerAusentes, ModoPlano modo, PartesPlano[] partes, bool criarOperadores, string? assinatura, CancellationToken ct)
     {
         var importacao = await db.Importacoes.FirstOrDefaultAsync(i => i.Id == id && i.Origem == ImportacaoOrigem.Excel, ct);
         if (importacao is null) return NotFound();
@@ -154,14 +177,17 @@ public class ImportacoesController(ApplicationDbContext db, ImportacaoService im
         {
             var dados = await importacoes.LerExcelAsync(importacao, ct);
             var escolhidas = partes.Juntar();
-            var r = await excel.AplicarAsync(importacao, dados, removerAusentes, modo, escolhidas, ct);
+            var r = await excel.AplicarAsync(importacao, dados, removerAusentes, modo, escolhidas, ct, new OpcoesExcel(criarOperadores, DeclaracoesDaApp: true, assinatura));
             TempData[r.Ignoradas > 0 ? "Erro" : "Ok"] =
                 $"Importação #{id} aplicada" + (escolhidas == PartesPlano.Todas ? "" : $", só {escolhidas.Descrever()}")
                 + (escolhidas == PartesPlano.Paragens ? ": " : $", nos planos de operação de {importacao.AnosPlano} (um por operador/grupo): ") + $"{r.OperadoresNovos} operadores novos; {r.ParagensNovas} paragens novas, {r.ParagensAtualizadas} atualizadas; "
                 + $"{r.CirculacoesNovas} circulações novas, {r.CirculacoesAtualizadas} atualizadas"
                 + (r.Removidas > 0 ? $", {r.Removidas} removidas" : "") + (r.Ignoradas > 0 ? $", {r.Ignoradas} ignoradas por conflito" : "")
                 + (r.SemCirculacao > 0 ? $", {r.SemCirculacao} da folha sem circulação no plano" : "")
-                + $"; {r.Dias:N0} dias de calendário.";
+                + $"; {r.Dias:N0} dias de calendário."
+                + (r.PlanosNoLixo is { Count: > 0 } lixo ? $" Planos substituídos, no caixote de lixo (podem ser repostos): {string.Join(", ", lixo)}." : "");
+            // O relatório de alterações desta aplicação ficou guardado.
+            if (r.RelatorioId is { } relatorio) return RedirectToAction(nameof(Relatorio), new { id = relatorio });
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or DbUpdateException)
         {
@@ -170,6 +196,34 @@ public class ImportacoesController(ApplicationDbContext db, ImportacaoService im
             TempData["Erro"] = $"Erro na importação (nada foi alterado): {ex.GetBaseException().Message}";
         }
         return RedirectToAction(nameof(Details), new { id });
+    }
+
+    /// <summary>Relatório de alterações guardado numa aplicação do ficheiro.</summary>
+    public async Task<IActionResult> Relatorio(int id, CancellationToken ct)
+    {
+        var relatorio = await db.ImportacaoRelatorios.AsNoTracking().Include(r => r.Importacao).FirstOrDefaultAsync(r => r.Id == id, ct);
+        if (relatorio is null) return NotFound();
+        return View(new RelatorioGuardado(relatorio, RelatorioAlteracoes.Descomprimir(relatorio.Conteudo)));
+    }
+
+    /// <summary>O relatório guardado em CSV (";", UTF-8 com BOM, para abrir no Excel), com todos os dias acrescentados e retirados.</summary>
+    public async Task<IActionResult> RelatorioCsv(int id, CancellationToken ct)
+    {
+        var relatorio = await db.ImportacaoRelatorios.AsNoTracking().FirstOrDefaultAsync(r => r.Id == id, ct);
+        if (relatorio is null) return NotFound();
+        var dados = RelatorioAlteracoes.Descomprimir(relatorio.Conteudo);
+        var substituir = dados.Modo == ModoPlano.Substituir;
+        static string Campo(object? v) => $"\"{(v?.ToString() ?? "").Replace("\"", "\"\"")}\"";
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine(string.Join(";", new[] { "resultado", "ano", "operador", "viagem_id", "viagem_id_antes", "id_tic", "linha", "alteracoes", "horario_antes", "horario_depois",
+            "dias_antes", "dias_depois", "dias_acrescentados", "dias_retirados", "lista_dias_acrescentados", "lista_dias_retirados", "dias_fora_periodo_antes", "dias_fora_periodo_depois",
+            "percurso_antes", "percurso_depois", "dcp", "dados", "notas", "circulacao_id_antes", "linha_ficheiro" }.Select(Campo)));
+        foreach (var l in dados.Linhas)
+            sb.AppendLine(string.Join(";", new object?[] { l.Estado.Descrever(substituir), l.Ano, l.Operador, l.ViagemId, l.ViagemIdAntes, l.IdTic, l.Linha, l.Diferencas, l.HorarioAntes, l.HorarioDepois,
+                l.DiasAntes, l.DiasDepois, l.DiasNovos.Count, l.DiasRetirados.Count, RelatorioAlteracoes.DescreverDias(l.DiasNovos), RelatorioAlteracoes.DescreverDias(l.DiasRetirados),
+                l.DiasForaAntes, l.DiasForaDepois, l.PercursoAntes, l.PercursoDepois, l.Dcp, string.Join(" | ", l.Dados), string.Join(" | ", l.Notas), l.CirculacaoId, l.LinhaFicheiro }.Select(Campo)));
+        var bytes = System.Text.Encoding.UTF8.GetPreamble().Concat(System.Text.Encoding.UTF8.GetBytes(sb.ToString())).ToArray();
+        return File(bytes, "text/csv", $"relatorio_alteracoes_{relatorio.Id}_{relatorio.CriadoEm.ToLocalTime():yyyyMMdd_HHmm}.csv");
     }
 
     public async Task<IActionResult> Download(int id)

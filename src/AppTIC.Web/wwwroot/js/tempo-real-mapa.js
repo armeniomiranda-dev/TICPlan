@@ -2,7 +2,8 @@
 //  - autocarros FlixBus das viagens que passam no TIC (círculos)  -> /api/flixbus/tic; ao selecionar mostra o traçado;
 //  - autocarros STCP das viagens que param no TIC (quadrados)      -> /api/stcp/tic;
 //  - comboios CP com paragem em Porto-Campanhã (hexágonos)        -> /api/cp/tic;
-//  - rasto dos últimos 10 minutos de cada veículo                 -> /api/tempo-real/rastos.
+//  - rasto dos últimos 10 minutos de cada veículo                 -> /api/tempo-real/rastos;
+//  - trânsito na zona do Porto (linhas e pontos), se opcoes.onTransito -> /api/transito/porto.
 // Marca também o TIC, as paragens STCP do TIC e as estações CP e Metro (a Metro não tem posições em tempo real).
 // Cada veículo tem uma chave igual à da tabela ("flixbus:{ride}", "stcp:{veículo}", "cp:{nº}"): selecionar isola-o no mapa.
 // Requer ol.js.
@@ -88,6 +89,22 @@ window.tempoRealMapa = function (el, popup, opcoes) {
         text: new ol.style.Text({ text: f.get('Rotulo'), font: 'bold 9px system-ui, sans-serif', fill: new ol.style.Fill({ color: '#fff' }) })
     });
 
+    // Trânsito: cor pela gravidade do atraso (4 = corte ou atraso indefinido).
+    const COR_TRANSITO = ['#6c757d', '#ffc107', '#fd7e14', '#b02a37', '#212529'];
+    const corTransito = o => COR_TRANSITO[o.Gravidade] ?? COR_TRANSITO[0];
+    const estiloTransito = f => {
+        const cor = corTransito(f.get('Ocorrencia'));
+        return [
+            new ol.style.Style({ stroke: new ol.style.Stroke({ color: '#fff', width: 8 }) }),
+            new ol.style.Style({
+                stroke: new ol.style.Stroke({ color: cor, width: 5 }),
+                image: new ol.style.RegularShape({
+                    points: 3, radius: 10, fill: new ol.style.Fill({ color: cor }), stroke: new ol.style.Stroke({ color: '#fff', width: 2 })
+                })
+            })
+        ];
+    };
+
     // ---- Camadas ----
     const fonteFlix = new ol.source.Vector(), fonteStcp = new ol.source.Vector(), fonteCp = new ol.source.Vector();
     const fonteTic = new ol.source.Vector(), fonteParagens = new ol.source.Vector(), fonteRota = new ol.source.Vector();
@@ -98,10 +115,13 @@ window.tempoRealMapa = function (el, popup, opcoes) {
         cp: new ol.layer.Vector({ source: fonteCp, style: estiloVeiculo })
     };
     const camadaRastos = new ol.layer.Vector({ source: fonteRastos, style: estiloRasto });
+    const fonteTransito = new ol.source.Vector();
+    const camadaTransito = new ol.layer.Vector({ source: fonteTransito, style: estiloTransito });
     const mapa = new ol.Map({
         target: el,
         layers: [
             new ol.layer.Tile({ source: new ol.source.OSM() }),
+            camadaTransito,
             new ol.layer.Vector({ source: fonteRota, style: new ol.style.Style({ stroke: new ol.style.Stroke({ color: '#73d700', width: 4 }) }) }),
             camadaRastos,
             new ol.layer.Vector({ source: fonteParagens, style: estiloParagem, minZoom: 14 }),
@@ -119,12 +139,13 @@ window.tempoRealMapa = function (el, popup, opcoes) {
         mapa.getView().setCenter(vista.c); mapa.getView().setZoom(vista.z);
         filtro = vista.f ?? null;
         rastosVisiveis = vista.rastos !== false;
+        camadaTransito.setVisible(vista.transito !== false);
         for (const [op, camada] of Object.entries(camadas)) camada.setVisible(vista.ocultas?.includes(op) !== true);
     }
     const guardar = () => {
         try {
             sessionStorage.setItem(CHAVE, JSON.stringify({
-                c: mapa.getView().getCenter(), z: mapa.getView().getZoom(), f: filtro, rastos: rastosVisiveis,
+                c: mapa.getView().getCenter(), z: mapa.getView().getZoom(), f: filtro, rastos: rastosVisiveis, transito: camadaTransito.getVisible(),
                 ocultas: Object.entries(camadas).filter(([, c]) => !c.getVisible()).map(([op]) => op)
             }));
         } catch { }
@@ -163,6 +184,22 @@ window.tempoRealMapa = function (el, popup, opcoes) {
         return div;
     }
 
+    function textoTransito(o) {
+        const div = document.createElement('div');
+        const quando = s => new Date(s).toLocaleString('pt-PT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+        div.innerHTML = [
+            `<strong>${esc(o.Tipo)}${o.Estradas ? ' · ' + esc(o.Estradas) : ''}</strong>${o.AtrasoMinutos ? ` · +${o.AtrasoMinutos} min` : ''}`,
+            o.De || o.Ate ? [o.De, o.Ate].filter(Boolean).map(esc).join(' → ') : '',
+            o.Descricao === o.Tipo ? '' : esc(o.Descricao),
+            [o.ComprimentoMetros ? (o.ComprimentoMetros / 1000).toLocaleString('pt-PT', { maximumFractionDigits: 1 }) + ' km' : '',
+                o.Inicio ? 'desde ' + quando(o.Inicio) : '', o.Fim ? 'até ' + quando(o.Fim) : ''].filter(Boolean).join(' · ')
+        ].filter(Boolean).map(l => `<div>${l}</div>`).join('');
+        return div;
+    }
+
+    const transitoEm = pixel => mapa.forEachFeatureAtPixel(pixel, f => f.get('Ocorrencia'),
+        { hitTolerance: 4, layerFilter: l => l === camadaTransito });
+
     const veiculoEm = pixel => mapa.forEachFeatureAtPixel(pixel, f => f.get('Chave') && f.get('Fonte') ? f : null,
         { hitTolerance: 4, layerFilter: l => Object.values(camadas).includes(l) });
 
@@ -170,8 +207,9 @@ window.tempoRealMapa = function (el, popup, opcoes) {
         if (e.dragging) return;
         const f = veiculoEm(e.pixel);
         el.style.cursor = f ? 'pointer' : '';
-        if (!f) { popup.style.display = 'none'; return; }
-        popup.replaceChildren(texto(f));
+        const transito = f ? null : transitoEm(e.pixel);
+        if (!f && !transito) { popup.style.display = 'none'; return; }
+        popup.replaceChildren(f ? texto(f) : textoTransito(transito));
         popup.style.left = (e.pixel[0] + 14) + 'px';
         popup.style.top = (e.pixel[1] + 14) + 'px';
         popup.style.display = 'block';
@@ -310,6 +348,17 @@ window.tempoRealMapa = function (el, popup, opcoes) {
         } catch { return null; }
     }
 
+    async function atualizarTransito() {
+        const dados = await obter('/api/transito/porto');
+        if (!dados) return;
+        fonteTransito.clear();
+        for (const o of dados.Ocorrencias) {
+            const c = o.Coordenadas.map(p => ol.proj.fromLonLat(p));
+            fonteTransito.addFeature(new ol.Feature({ Ocorrencia: o, geometry: c.length > 1 ? new ol.geom.LineString(c) : new ol.geom.Point(c[0]) }));
+        }
+        opcoes.onTransito(dados);
+    }
+
     async function atualizar() {
         const [flix, stcp, cp, metro, rastos] = await Promise.all(
             ['/api/flixbus/tic', '/api/stcp/tic', '/api/cp/tic', '/api/metro/tic', '/api/tempo-real/rastos'].map(obter));
@@ -332,6 +381,10 @@ window.tempoRealMapa = function (el, popup, opcoes) {
 
     atualizar().then(() => { if (filtro) desenharRota(operadorDe(filtro) === 'flixbus' ? filtro.slice(8) : null); });
     setInterval(atualizar, opcoes?.intervaloMs ?? 10000);
+    if (opcoes?.onTransito) {
+        atualizarTransito();
+        setInterval(atualizarTransito, 60000);
+    }
 
     return {
         mapa,
@@ -346,6 +399,14 @@ window.tempoRealMapa = function (el, popup, opcoes) {
         },
         visivel: operador => camadas[operador]?.getVisible() ?? false,
         mostrarRastos(visivel) { rastosVisiveis = visivel; camadaRastos.changed(); guardar(); },
-        get rastosVisiveis() { return rastosVisiveis; }
+        get rastosVisiveis() { return rastosVisiveis; },
+        mostrarTransito(visivel) { camadaTransito.setVisible(visivel); popup.style.display = 'none'; guardar(); },
+        get transitoVisivel() { return camadaTransito.getVisible(); },
+        textoTransito,
+        corTransito,
+        irParaTransito(o) {
+            const f = fonteTransito.getFeatures().find(x => x.get('Ocorrencia') === o);
+            if (f) mapa.getView().fit(f.getGeometry().getExtent(), { padding: [60, 60, 60, 60], maxZoom: 16, duration: 400 });
+        }
     };
 };

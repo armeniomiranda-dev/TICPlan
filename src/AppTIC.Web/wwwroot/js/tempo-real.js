@@ -19,6 +19,7 @@
         onContagem: n => ['ACaminho', 'NoTic', 'Partiu', 'FlixBus', 'Stcp', 'Cp']
             .forEach(s => { const e = $('n-' + s); if (e) e.textContent = `(${n[s]})`; }),
         onSelecionar: chave => { marcarLinha(chave, true); mostrarSelecao(chave); },
+        onTransito: $('transito-painel') ? mostrarTransito : null,
         onCamada: (op, visivel) => { const cb = $('mostrar-' + op); if (cb) cb.checked = visivel; }
     });
 
@@ -32,6 +33,36 @@
     const cbRastos = $('mostrar-rastos');
     cbRastos.checked = mapa.rastosVisiveis;
     cbRastos.addEventListener('change', () => mapa.mostrarRastos(cbRastos.checked));
+
+    // ---- Trânsito na zona do Porto (só existe com a chave da TomTom configurada) ----
+    const cbTransito = $('mostrar-transito');
+    if (cbTransito) {
+        cbTransito.checked = mapa.transitoVisivel;
+        cbTransito.addEventListener('change', () => mapa.mostrarTransito(cbTransito.checked));
+    }
+
+    function mostrarTransito(dados) {
+        const n = dados.Ocorrencias.length;
+        $('n-Transito').textContent = `(${n})`;
+        const obtido = dados.ObtidoEm ? new Date(dados.ObtidoEm) : null;
+        // Os últimos dados sobrevivem a um reinício: se não forem de hoje, mostra também o dia.
+        const dia = obtido && obtido.toDateString() !== new Date().toDateString() ? { day: '2-digit', month: '2-digit' } : {};
+        const hora = obtido?.toLocaleString('pt-PT', { ...dia, hour: '2-digit', minute: '2-digit' });
+        $('transito-estado').textContent = [hora ? `${n} ${n === 1 ? 'ocorrência' : 'ocorrências'} · ${hora}` : '', dados.Erro].filter(Boolean).join(' · ');
+        $('transito-estado').classList.toggle('text-danger', !!dados.Erro);
+        $('transito-lista').replaceChildren(...dados.Ocorrencias.map(o => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'list-group-item list-group-item-action py-1 px-2';
+            b.style.borderLeft = `4px solid ${mapa.corTransito(o)}`;
+            b.append(mapa.textoTransito(o));
+            b.addEventListener('click', () => {
+                if (!cbTransito.checked) { cbTransito.checked = true; mapa.mostrarTransito(true); }
+                mapa.irParaTransito(o);
+            });
+            return b;
+        }));
+    }
 
     // ---- Separadores (tipo de serviço / Autocarros TIC) e filtros da tabela ----
     // "tic" = autocarros que param no terminal (FlixBus no TIC, RNE, STCP na paragem TIC3).
@@ -127,9 +158,9 @@
     function descrever(tr) {
         if (!tr) return null;
         const c = tr.cells;
-        // Colunas: 0 Data, 1 Prevista, 2 Estimada, 3 Em, 4 Serviço, 5 Linha, 6 Origem → Destino, 7 Paragem, 8 Estado.
+        // Colunas: 0 Data, 1 Prevista, 2 Estimada, 3 Em, 4 Serviço, 5 Linha, 6 Circulação, 7 Origem → Destino, 8 Paragem, 9 Estado.
         const t = i => c[i].textContent.trim().replace(/\s+/g, ' ');
-        return `${t(4)} ${t(5)} · ${t(6)} · ${t(7)} · ${t(0)} ${t(2)}`;
+        return `${t(4)} ${t(5)} · ${t(7)} · ${t(8)} · ${t(0)} ${t(2)}`;
     }
 
     function marcarLinha(chave, rolar) {

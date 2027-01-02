@@ -6,11 +6,12 @@ using AppTIC.Web.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace AppTIC.Web.Controllers;
 
 public class GtfsFeedsController(ApplicationDbContext db, GtfsFeedService gtfs, GtfsImportService importacao, PlanoOperacaoService planos,
-    ICurrentUser currentUser, IActivityLog log) : Controller
+    CruzamentoGtfsService cruzamento, IOptions<GtfsOptions> opcoes, ICurrentUser currentUser, IActivityLog log) : Controller
 {
     public async Task<IActionResult> Index()
     {
@@ -70,7 +71,7 @@ public class GtfsFeedsController(ApplicationDbContext db, GtfsFeedService gtfs, 
 
     public async Task<IActionResult> Details(int id)
     {
-        var feed = await db.GtfsFeeds.Include(f => f.Owner).Include(f => f.Operador).FirstOrDefaultAsync(f => f.Id == id);
+        var feed = await db.GtfsFeeds.Include(f => f.Owner).Include(f => f.Operador!.Grupo).FirstOrDefaultAsync(f => f.Id == id);
         if (feed is null) return NotFound();
         ViewBag.Registos = await db.Registos.Where(r => r.GtfsFeedId == id).OrderByDescending(r => r.Id)
             .Select(r => new RegistoRow(r.Id, r.Data.ToLocalTime(), r.Nivel.ToString(), r.Categoria, r.Acao, r.Mensagem, r.GtfsFeedId, r.UserName, null))
@@ -117,12 +118,37 @@ public class GtfsFeedsController(ApplicationDbContext db, GtfsFeedService gtfs, 
         }
     }
 
+    /// <summary>Circulações de um dia ao lado das viagens do GTFS filtrado TIC, pelo código da circulação.</summary>
+    public async Task<IActionResult> Cruzamento(int id, DateOnly? dia, CancellationToken ct)
+    {
+        var feed = await db.GtfsFeeds.Include(f => f.Operador!.Grupo).FirstOrDefaultAsync(f => f.Id == id, ct);
+        if (feed is null) return NotFound();
+        if (CodigoCirculacao.Metodologia(feed.Operador) is not { } metodologia || feed.CaminhoFiltrado is null)
+        {
+            TempData["Erro"] = "Só se cruzam feeds da FlixBus e da Rede Expressos com GTFS filtrado TIC.";
+            return RedirectToAction(nameof(Details), new { id });
+        }
+        ViewBag.Feed = feed;
+        ViewBag.Dia = dia ?? DateOnly.FromDateTime(DateTime.Today);
+        ViewBag.Metodologia = metodologia;
+        try
+        {
+            return View(await cruzamento.DoFeedAsync(feed, metodologia, (DateOnly)ViewBag.Dia, ct));
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or CsvHelper.CsvFormatException)
+        {
+            TempData["Erro"] = $"Não foi possível ler o GTFS filtrado TIC: {ex.Message}";
+            return RedirectToAction(nameof(Details), new { id });
+        }
+    }
+
     // ---- Importação de paragens, circulações e calendário ----
 
     [Authorize(Roles = Roles.Admin)]
     public async Task<IActionResult> Importar(int id, DateOnly? inicio, DateOnly? fim, int? importacaoId,
         ModoPlano? modo, CancellationToken ct)
     {
+        if (!opcoes.Value.ImportarCirculacoes) return ImportacaoDesativada(id);
         var feed = await db.GtfsFeeds.Include(f => f.Operador).FirstOrDefaultAsync(f => f.Id == id, ct);
         if (feed is null) return NotFound();
         if (feed.CaminhoFiltrado is null || feed.OperadorId is null)
@@ -174,6 +200,7 @@ public class GtfsFeedsController(ApplicationDbContext db, GtfsFeedService gtfs, 
     public async Task<IActionResult> Importar(int id, DateOnly inicio, DateOnly fim, string[] rotas, int? importacaoId,
         ModoPlano modo, CancellationToken ct)
     {
+        if (!opcoes.Value.ImportarCirculacoes) return ImportacaoDesativada(id);
         var feed = await db.GtfsFeeds.Include(f => f.Operador).FirstOrDefaultAsync(f => f.Id == id, ct);
         if (feed is null) return NotFound();
         if (fim < inicio || fim.DayNumber - inicio.DayNumber > MaxDiasImportacao || rotas.Length == 0)
@@ -197,6 +224,12 @@ public class GtfsFeedsController(ApplicationDbContext db, GtfsFeedService gtfs, 
             TempData["Erro"] = $"Erro na importação: {ex.GetBaseException().Message}";
             return RedirectToAction(nameof(Details), new { id });
         }
+    }
+
+    private IActionResult ImportacaoDesativada(int id)
+    {
+        TempData["Erro"] = "A importação de circulações a partir do GTFS está desativada: o GTFS só serve para cruzar com as circulações e o tempo real.";
+        return RedirectToAction(nameof(Details), new { id });
     }
 
     private const int MaxDiasImportacao = 730;

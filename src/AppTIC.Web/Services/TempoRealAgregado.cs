@@ -26,7 +26,11 @@ public record LinhaTempoReal(
     bool Cancelada,
     SentidoTic? Sentido,
     bool TempoReal,             // false na Metro (só horário)
-    bool TemPosicao);
+    bool TemPosicao,
+    string? Codigo = null,      // código da circulação (FlixBus "1000TN10", Rede Expressos "006-02"), para cruzar com o GTFS
+    DateOnly? Dia = null,       // dia da circulação
+    int? CirculacaoId = null,   // só nas passagens que vêm do horário registado
+    CruzamentoLinha? Cruzamento = null);
 
 public static class TempoRealAgregado
 {
@@ -80,7 +84,9 @@ public static class TempoRealAgregado
                 origem, destino, "TIC", s.Estacao?.Nome ?? "Porto (TIC - Campanhã)",
                 c is not null && p is not null ? "Passagem" : c is not null ? "Chegada" : "Partida",
                 ref_.Planeada, ref_.Estimada, ref_.AtrasoMinutos, (c?.Cancelada ?? false) || (p?.Cancelada ?? false),
-                sentido, true, pos is not null);
+                sentido, true, pos is not null,
+                ref_.Linha is { } linha && ref_.Viagem is { } viagem ? CodigoCirculacao.Flixbus(linha, viagem.ToString()) : null,
+                DateOnly.FromDateTime(ref_.Planeada.DateTime));
         }
     }
 
@@ -136,7 +142,8 @@ public static class TempoRealAgregado
                 cores is null ? CorRne : cores.GetValueOrDefault(p.Operador, "#6c757d"), "#ffffff",
                 p.Origem, p.Destino, "TIC", $"TIC Campanhã · {p.Operador} · viagem {p.ViagemId} (horário registado)",
                 p.Chega && p.Parte ? "Passagem" : p.Chega ? "Chegada" : "Partida",
-                hora, hora, null, false, null, false, false);
+                hora, hora, null, false, null, false, false,
+                p.ViagemId, p.DataCirculacao, int.TryParse(p.Id.Split('-')[0], out var id) ? id : null);
         });
 
     public static IEnumerable<LinhaTempoReal> DaMetro(MetroSnapshot s) => s.Partidas.Select(p => new LinhaTempoReal(

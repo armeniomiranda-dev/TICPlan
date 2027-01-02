@@ -294,6 +294,71 @@ public class PlanoOperacaoService(ApplicationDbContext db, ImportacaoService imp
         return circulacoes;
     }
 
+    // ---- Repor um plano substituído ----
+
+    public string? Utilizador => currentUser.UserName;
+
+    public record Transferidos(int Pedidos, int Viaturas, int Servicos)
+    {
+        public int Total => Pedidos + Viaturas + Servicos;
+    }
+
+    /// <summary>
+    /// Passa o que está associado a circulações que deixam de estar em vigor para as que as substituem (Id antigo → Id novo):
+    /// pedidos pendentes (ficam sem o horário que indicavam), viaturas planeadas e serviços registados no terminal.
+    /// As declarações não se transferem: as duas circulações ficam com a mesma. Corre na transação do chamador.
+    /// </summary>
+    public async Task<Transferidos> TransferirAssociacoesAsync(IReadOnlyDictionary<int, int> mapa, CancellationToken ct = default)
+    {
+        if (mapa.Count == 0) return new(0, 0, 0);
+        var ids = mapa.Keys.ToList();
+        var pedidos = await db.PedidosAlteracao.IgnoreQueryFilters()
+            .Where(p => p.CirculacaoId != null && ids.Contains(p.CirculacaoId.Value) && p.Estado == EstadoPedido.Pendente).ToListAsync(ct);
+        foreach (var p in pedidos) (p.CirculacaoId, p.HorarioId) = (mapa[p.CirculacaoId!.Value], null);
+        var viaturas = await db.PlanoViaturas.Where(v => ids.Contains(v.CirculacaoId)).ToListAsync(ct);
+        foreach (var v in viaturas) v.CirculacaoId = mapa[v.CirculacaoId];
+        var servicos = await db.EstadiaServicos.Where(s => s.CirculacaoId != null && ids.Contains(s.CirculacaoId.Value)).ToListAsync(ct);
+        foreach (var s in servicos) s.CirculacaoId = mapa[s.CirculacaoId!.Value];
+        await db.SaveChangesAsync(ct);
+        return new(pedidos.Count, viaturas.Count, servicos.Count);
+    }
+
+    /// <summary>
+    /// Repõe em vigor um plano substituído ou que está no caixote de lixo. O plano que o operador/grupo tem em vigor nesse ano
+    /// troca com ele e vai para o caixote de lixo (pode voltar a ser reposto). Os pedidos pendentes, as viaturas planeadas e
+    /// os serviços registados acompanham as circulações correspondentes (mesmo ID de viagem ou ID TIC).
+    /// </summary>
+    /// <returns>O plano que deixou de estar em vigor (null se não havia) e o que foi transferido.</returns>
+    public async Task<(PlanoOperacao? Trocado, Transferidos Transferidos)> ReporEmVigorAsync(PlanoOperacao plano, CancellationToken ct = default)
+    {
+        if (plano.Estado == EstadoPlano.EmVigor) return (null, new(0, 0, 0));
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var atual = await EmVigorDoTitularAsync(plano.Ano, plano.OperadorId, ct);
+        var estadoAntes = plano.Estado;
+        // O índice "um em vigor por ano e titular" exige gravar a saída do plano atual antes de repor o outro.
+        if (atual is not null) await MoverParaLixoAsync(atual, ct);
+        (plano.Estado, plano.EstadoAntesLixo, plano.ApagadoEm, plano.ApagadoPor, plano.SubstituidoEm) = (EstadoPlano.EmVigor, null, null, null, null);
+        await db.SaveChangesAsync(ct);
+
+        var transferidos = new Transferidos(0, 0, 0);
+        if (atual is not null)
+        {
+            async Task<List<(int Id, string ViagemId, string? IdTic)>> Chaves(int planoId) =>
+                (await db.Circulacoes.IgnoreQueryFilters().Where(c => c.PlanoOperacaoId == planoId).OrderBy(c => c.Id)
+                    .Select(c => new { c.Id, c.ViagemId, c.IdTic }).ToListAsync(ct)).Select(c => (c.Id, c.ViagemId, c.IdTic)).ToList();
+            var (de, para) = (await Chaves(atual.Id), await Chaves(plano.Id));
+            var pares = AlteracoesPlanoService.Corresponder(de.Select(c => (c.ViagemId, c.IdTic)).ToList(), para.Select(c => (c.ViagemId, c.IdTic)).ToList(), porIdTic: true);
+            transferidos = await TransferirAssociacoesAsync(pares.ToDictionary(x => de[x.Key].Id, x => para[x.Value].Id), ct);
+        }
+        await tx.CommitAsync(ct);
+        await log.LogAsync(CategoriaRegisto.Plano, "Repor em vigor",
+            $"Plano {plano.Codigo} reposto em vigor (estava \"{estadoAntes}\")"
+            + (atual is null ? "." : $"; o plano {atual.Codigo} deixou de estar em vigor e foi para o caixote de lixo.")
+            + (transferidos.Total > 0 ? $" Acompanharam as circulações: {transferidos.Pedidos} pedido(s) pendente(s), {transferidos.Viaturas} viatura(s) planeada(s) e {transferidos.Servicos} serviço(s) registado(s)." : ""),
+            NivelRegisto.Aviso);
+        return (atual, transferidos);
+    }
+
     public Task<int> ContarCirculacoesAsync(int planoId, CancellationToken ct = default) =>
         db.Circulacoes.IgnoreQueryFilters().CountAsync(c => c.PlanoOperacaoId == planoId, ct);
 

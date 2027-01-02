@@ -20,7 +20,7 @@ public record TempoRealViewModel(
 /// (<see cref="TempoRealAcesso"/>): em tempo real ou, se não o houver, pelo horário registado.
 /// </summary>
 public class TempoRealController(
-    TempoRealAcesso acesso, ICurrentUser utilizador, TimeProvider tempo, ApplicationDbContext db, SimulacaoService simulacao, ILogger<TempoRealController> log) : Controller
+    TempoRealAcesso acesso, ICurrentUser utilizador, TimeProvider tempo, ApplicationDbContext db, SimulacaoService simulacao, CruzamentoGtfsService cruzamento, ILogger<TempoRealController> log) : Controller
 {
     public static readonly int[] HorasPossiveis = [1, 2, 4, 6];
 
@@ -35,6 +35,12 @@ public class TempoRealController(
         var agora = tempo.GetUtcNow();
         var horarios = utilizador.IsAdmin ? await RneAsync(agora, horas, ct) : await DoOperadorAsync(agora, horas, ct);
         var linhas = TempoRealAgregado.Agregar(f, s, c, m, agora, TimeSpan.FromMinutes(15), TimeSpan.FromHours(horas), horarios);
+        try { linhas = await cruzamento.JuntarAsync(linhas, ct); }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // O cruzamento é um extra: sem ele a tabela continua a mostrar o tempo real.
+            log.LogWarning(e, "Não foi possível cruzar o tempo real com o GTFS.");
+        }
         return View(new TempoRealViewModel(f, s, c, m, linhas, horas, await acesso.FontesAsync(ct), utilizador.IsAdmin));
     }
 

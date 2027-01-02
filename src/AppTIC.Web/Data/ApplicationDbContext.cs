@@ -35,6 +35,7 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
     public DbSet<CalendarioHorario> CalendarioHorarios => Set<CalendarioHorario>();
     public DbSet<GtfsFeed> GtfsFeeds => Set<GtfsFeed>();
     public DbSet<Importacao> Importacoes => Set<Importacao>();
+    public DbSet<ImportacaoRelatorio> ImportacaoRelatorios => Set<ImportacaoRelatorio>();
     public DbSet<PlanoOperacao> PlanosOperacao => Set<PlanoOperacao>();
     public DbSet<PlanoParteLixo> PlanoPartesLixo => Set<PlanoParteLixo>();
     public DbSet<ConfiguracaoTerminal> ConfiguracoesTerminal => Set<ConfiguracaoTerminal>();
@@ -45,16 +46,21 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
     public DbSet<DeclaracaoCirculacao> DeclaracaoCirculacoes => Set<DeclaracaoCirculacao>();
     public DbSet<Viatura> Viaturas => Set<Viatura>();
     public DbSet<PlanoViatura> PlanoViaturas => Set<PlanoViatura>();
+    public DbSet<MatriculaD1> MatriculasD1 => Set<MatriculaD1>();
+    public DbSet<MatriculaRegisto> MatriculaRegistos => Set<MatriculaRegisto>();
+    public DbSet<ApiCliente> ApiClientes => Set<ApiCliente>();
+    public DbSet<Alerta> Alertas => Set<Alerta>();
     public DbSet<EstadiaTerminal> EstadiasTerminal => Set<EstadiaTerminal>();
     public DbSet<EstadiaServico> EstadiaServicos => Set<EstadiaServico>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
         base.OnModelCreating(b);
+        b.UseOpenIddict(); // clientes OAuth 2 da API dos operadores
 
-        // Tabelas do Identity também em snake_case (asp_net_users, ...), como as restantes.
+        // Tabelas do Identity e do OpenIddict também em snake_case (asp_net_users, ...), como as restantes.
         foreach (var entity in b.Model.GetEntityTypes())
-            if (entity.GetTableName() is { } table && table.StartsWith("AspNet"))
+            if (entity.GetTableName() is { } table && (table.StartsWith("AspNet") || table.StartsWith("OpenIddict")))
                 entity.SetTableName(string.Concat(table.Select((c, i) => i > 0 && char.IsUpper(c) ? "_" + char.ToLowerInvariant(c) : char.ToLowerInvariant(c).ToString())));
 
         b.Entity<ApplicationUser>()
@@ -128,6 +134,13 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
             e.Property(x => x.Estado).HasConversion<string>().HasMaxLength(20);
             e.HasOne(x => x.GtfsFeed).WithMany().HasForeignKey(x => x.GtfsFeedId).OnDelete(DeleteBehavior.SetNull);
             e.HasOne(x => x.PlanoOperacao).WithMany(p => p.Importacoes).HasForeignKey(x => x.PlanoOperacaoId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        b.Entity<ImportacaoRelatorio>(e =>
+        {
+            e.ToTable("importacao_relatorios");
+            e.Property(x => x.Modo).HasConversion<string>().HasMaxLength(30);
+            e.HasOne(x => x.Importacao).WithMany().HasForeignKey(x => x.ImportacaoId).OnDelete(DeleteBehavior.SetNull);
         });
 
         b.Entity<PlanoOperacao>(e =>
@@ -280,7 +293,41 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
             e.ToTable("plano_viaturas");
             e.HasIndex(x => new { x.Data, x.CirculacaoId, x.Matricula }).IsUnique();
             e.HasIndex(x => new { x.Data, x.Matricula });
+            e.Property(x => x.Origem).HasConversion<string>().HasMaxLength(10);
             e.HasOne(x => x.Circulacao).WithMany().HasForeignKey(x => x.CirculacaoId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // Histórico das matrículas: as chaves incluem a data para se poderem converter em hypertables do TimescaleDB.
+        b.Entity<MatriculaD1>(e =>
+        {
+            e.ToTable("matriculas_d1");
+            e.HasKey(x => new { x.Data, x.CirculacaoId });
+            e.HasIndex(x => new { x.OperadorId, x.Data });
+            e.Property(x => x.Entrada).HasColumnType("timestamp without time zone");
+            e.Property(x => x.Saida).HasColumnType("timestamp without time zone");
+            e.HasQueryFilter(x => _isAdmin || Set<Operador>().Any(o => o.Id == x.OperadorId && (o.Id == _operadorId || o.GrupoId == _operadorId)));
+        });
+
+        b.Entity<MatriculaRegisto>(e =>
+        {
+            e.ToTable("matricula_registos");
+            e.HasKey(x => new { x.Data, x.Id });
+            e.Property(x => x.Acao).HasConversion<string>().HasMaxLength(10);
+            e.Property(x => x.Origem).HasConversion<string>().HasMaxLength(10);
+            e.HasQueryFilter(x => _isAdmin || Set<Operador>().Any(o => o.Id == x.OperadorId && (o.Id == _operadorId || o.GrupoId == _operadorId)));
+        });
+
+        b.Entity<ApiCliente>(e =>
+        {
+            e.ToTable("api_clientes");
+            e.HasIndex(x => x.ClientId).IsUnique();
+            e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<Alerta>(e =>
+        {
+            e.ToTable("alertas");
+            e.HasIndex(x => x.CriadoEm);
         });
 
         b.Entity<EstadiaTerminal>(e =>

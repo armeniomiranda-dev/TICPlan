@@ -20,6 +20,9 @@ public class GtfsOptions
 
     /// <summary>stop_id(s) do TIC usados quando o operador não tem os seus definidos.</summary>
     public List<string> ParagensTicPorOmissao { get; set; } = [];
+
+    /// <summary>Permite criar paragens e circulações a partir do GTFS. Desligado: o GTFS só serve para cruzar com as circulações e o tempo real.</summary>
+    public bool ImportarCirculacoes { get; set; }
 }
 
 public record GtfsValidationIssue(NivelRegisto Nivel, string Mensagem);

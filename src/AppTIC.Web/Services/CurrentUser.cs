@@ -15,6 +15,8 @@ public interface ICurrentUser
     /// <summary>Operador do utilizador (claim gravada no início de sessão); null para o Admin ou sem operador.</summary>
     int? OperadorId { get; }
     string? IpAddress { get; }
+    /// <summary>client_id quando o pedido vem da API dos operadores.</summary>
+    string? ApiCliente => null;
 }
 
 public class HttpCurrentUser(IHttpContextAccessor accessor) : ICurrentUser
@@ -26,6 +28,7 @@ public class HttpCurrentUser(IHttpContextAccessor accessor) : ICurrentUser
     public bool IsAdmin => Principal?.IsInRole(Roles.Admin) ?? false;
     public int? OperadorId => int.TryParse(Principal?.FindFirstValue(AppClaims.OperadorId), out var id) ? id : null;
     public string? IpAddress => accessor.HttpContext?.Connection.RemoteIpAddress?.ToString();
+    public string? ApiCliente => Principal?.FindFirstValue(AppClaims.ApiCliente);
 }
 
 public static class Roles
@@ -39,6 +42,7 @@ public static class AppClaims
 {
     public const string OperadorId = "apptic:operador_id";
     public const string OperadorNome = "apptic:operador_nome";
+    public const string ApiCliente = "apptic:api_cliente";
 }
 
 /// <summary>

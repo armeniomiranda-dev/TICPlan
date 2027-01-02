@@ -14,7 +14,7 @@
 @foreach (var (parte, texto) in partes)
 {
     <div class="form-check">
-        <input class="form-check-input" type="checkbox" name="partes" id="parte@(parte)" value="@parte" checked="@Model.HasFlag(parte)" onchange="@(atualizar ? "this.form.submit()" : null)" />
+        <input class="form-check-input" type="checkbox" name="partes" id="parte@(parte)" value="@parte" checked="@Model.HasFlag(parte)" onchange="@(atualizar ? "this.form.requestSubmit()" : null)" />
         <label class="form-check-label" for="parte@(parte)">@parte.DisplayName() <span class="text-muted">– @texto</span></label>
     </div>
 }

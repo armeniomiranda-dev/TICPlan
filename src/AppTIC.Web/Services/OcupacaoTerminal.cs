@@ -42,10 +42,10 @@ public class OcupacaoTerminal(ApplicationDbContext db, IConfiguration config)
     public const int MinutosIntervalo = 15;
 
     /// <summary>Permanência quando o TIC é início ou fim de viagem e a circulação não indica o tempo de embarque/desembarque.</summary>
-    private int PermanenciaPorOmissao => config.GetValue("Terminal:PermanenciaPorOmissaoMinutos", 10);
+    public int PermanenciaPorOmissao => config.GetValue("Terminal:PermanenciaPorOmissaoMinutos", 10);
 
     /// <summary>Paragens de destino a esta distância (ou com o mesmo nome) contam como o mesmo destino.</summary>
-    private double RaioDestinoMetros => config.GetValue("Terminal:RaioDestinoMetros", 500.0);
+    public double RaioDestinoMetros => config.GetValue("Terminal:RaioDestinoMetros", 500.0);
 
     public async Task<OcupacaoDia> DoDiaAsync(DateOnly dia, CancellationToken ct = default)
     {

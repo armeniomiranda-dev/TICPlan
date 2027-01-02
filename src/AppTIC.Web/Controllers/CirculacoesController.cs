@@ -13,7 +13,8 @@ namespace AppTIC.Web.Controllers;
 public class CirculacoesController(ApplicationDbContext db, ICurrentUser currentUser, IActivityLog log, GtfsFeedService gtfs, PlanoOperacaoService planos,
     NumeracaoService numeracao, GeracaoPlanoService geracao, CalendarioService calendarios) : Controller
 {
-    public async Task<IActionResult> Index(int? operadorId = null, int? importacaoId = null, int? planoId = null, int? anoPlano = null)
+    public async Task<IActionResult> Index(int? operadorId = null, int? importacaoId = null, int? planoId = null, int? anoPlano = null,
+        ProblemaCirculacao? problema = null)
     {
         ViewBag.AnoPlano = anoPlano;
         var query = db.Circulacoes.AsQueryable();
@@ -26,6 +27,11 @@ public class CirculacoesController(ApplicationDbContext db, ICurrentUser current
         }
         // Plano geral do ano: as circulações dos planos em vigor desse ano (os outros já estão escondidos pelo filtro global).
         if (anoPlano is not null) query = query.Where(c => c.PlanoOperacaoId != null && c.PlanoOperacao!.Ano == anoPlano);
+        if (problema is { } p && Enum.IsDefined(p))
+        {
+            query = query.Where(ProblemasCirculacao.Filtro(p, DateOnly.FromDateTime(DateTime.Today)));
+            ViewBag.Problema = p;
+        }
         ViewBag.ImportacaoId = importacaoId;
 
         var isAdmin = currentUser.IsAdmin;

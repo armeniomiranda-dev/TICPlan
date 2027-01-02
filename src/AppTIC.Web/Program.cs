@@ -1,3 +1,4 @@
+using AppTIC.Web.Api;
 using AppTIC.Web.Data;
 using AppTIC.Web.Infrastructure;
 using AppTIC.Web.Models.Domain;
@@ -11,6 +12,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Localization;
 using Microsoft.AspNetCore.Mvc.Authorization;
 using Microsoft.EntityFrameworkCore;
+using Quartz;
 using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json.Serialization;
@@ -74,6 +76,8 @@ builder.Services.AddScoped<IActivityLog, ActivityLog>();
 builder.Services.AddScoped<GtfsFeedService>();
 builder.Services.AddScoped<GtfsDbLoader>();
 builder.Services.AddScoped<GtfsImportService>();
+builder.Services.AddSingleton<GtfsTicCache>();
+builder.Services.AddScoped<CruzamentoGtfsService>();
 builder.Services.AddScoped<ImportacaoService>();
 builder.Services.AddScoped<PlanoOperacaoService>();
 builder.Services.AddScoped<GeracaoPlanoService>();
@@ -86,10 +90,13 @@ builder.Services.AddScoped<ExcelImportService>();
 builder.Services.AddScoped<NumeracaoService>();
 builder.Services.AddScoped<ExportacaoPlaneamento>();
 builder.Services.AddScoped<OcupacaoTerminal>();
+builder.Services.AddScoped<IndicadoresPlano>();
 builder.Services.AddScoped<RotacoesTerminal>();
 builder.Services.AddScoped<SimulacaoService>();
 builder.Services.AddScoped<OperacaoService>();
 builder.Services.AddScoped<MatriculasD1Service>();
+builder.Services.AddScoped<PlanoDiarioMatriculas>();
+builder.Services.AddApiOperador(builder.Environment);
 builder.Services.AddScoped<EncaixeService>();
 builder.Services.AddSingleton<ITerminalConfigProvider, TerminalConfigProvider>();
 builder.Services.AddSingleton<ICaisService, CaisService>();
@@ -139,6 +146,40 @@ builder.Services.AddHttpClient<MetroClient>(http =>
     http.DefaultRequestHeaders.UserAgent.ParseAdd("AppTIC/1.0");
 });
 builder.Services.AddHostedService<MetroRealtimeWorker>();
+
+// Trânsito na zona do Porto (TomTom), renovado por um job Quartz dentro da quota gratuita mensal.
+builder.Services.Configure<TransitoOptions>(builder.Configuration.GetSection(TransitoOptions.Section));
+builder.Services.AddSingleton<TransitoPorto>();
+builder.Services.AddHttpClient<TomTomClient>((sp, http) =>
+{
+    var opt = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<TransitoOptions>>().Value;
+    http.BaseAddress = new Uri(opt.BaseUrl.EndsWith('/') ? opt.BaseUrl : opt.BaseUrl + "/");
+    http.Timeout = TimeSpan.FromSeconds(15);
+    http.DefaultRequestHeaders.UserAgent.ParseAdd("AppTIC/1.0");
+});
+if (builder.Configuration.GetSection(TransitoOptions.Section).Get<TransitoOptions>() is { Configurado: true } transitoOpt)
+{
+    builder.Services.AddQuartz(q => q.ScheduleJob<TransitoJob>(
+        (sp, t) => t.WithIdentity("transito-porto").StartAt(sp.GetRequiredService<TransitoPorto>().ProximoPedido)
+            .WithSimpleSchedule(s => s.WithInterval(transitoOpt.Intervalo).RepeatForever()),
+        (_, j) => j.WithIdentity("transito-porto")));
+}
+
+// Plano MatriculasD1: abre o dia seguinte e fecha o anterior todas as noites; também no arranque, para recuperar o que
+// falhou se a aplicação esteve parada.
+builder.Services.AddQuartz(q => q.AddJob<MatriculasD1Job>(j => j.WithIdentity("matriculas-d1"))
+    .AddTrigger(t => t.ForJob("matriculas-d1").WithIdentity("matriculas-d1-arranque").StartNow())
+    .AddTrigger(t => t.ForJob("matriculas-d1").WithIdentity("matriculas-d1-diario")
+        .WithCronSchedule(builder.Configuration["Operacao:CronMatriculasD1"] ?? "0 5 0 * * ?")));
+
+// Alertas do Admin por email (só com o SMTP configurado).
+builder.Services.Configure<EmailOptions>(builder.Configuration.GetSection(EmailOptions.Section));
+builder.Services.AddScoped<IEnvioEmail, EnvioSmtp>();
+builder.Services.AddScoped<AlertasEmail>();
+if (builder.Configuration.GetSection(EmailOptions.Section).Get<EmailOptions>() is { Configurado: true })
+    builder.Services.AddQuartz(q => q.ScheduleJob<AlertasEmailJob>(t => t.WithIdentity("alertas-email").StartNow()
+        .WithSimpleSchedule(s => s.WithInterval(TimeSpan.FromMinutes(1)).RepeatForever()), j => j.WithIdentity("alertas-email")));
+builder.Services.AddQuartzHostedService();
 builder.Services.AddAntiforgery(options => options.HeaderName = "RequestVerificationToken");
 // PascalCase como nos controladores MVC: o simulacao.js lê Token, Mensagem, Alocacoes, etc.
 builder.Services.ConfigureHttpJsonOptions(options =>
@@ -278,6 +319,9 @@ terminalApi.MapPost("/partida/{id}", (string id, ITerminalStateStore store) =>
         ? Results.Ok(new { Mensagem = $"Autocarro {id} concluiu viagem e libertou o cais." })
         : Results.NotFound(new { Mensagem = "Autocarro não encontrado ou já concluído." }));
 
+// API dos operadores (OAuth 2): pedidos de dias e matrículas do plano em vigor.
+app.MapApiOperador();
+
 // Cada utilizador só recebe os dados do seu operador; o Admin recebe todos (TempoRealAcesso).
 // FlixBus em tempo real: último estado em cache (atualizado pelo FlixbusRealtimeWorker).
 app.MapGet("/api/flixbus/tic", async (TempoRealAcesso acesso, CancellationToken ct) => Results.Ok(await acesso.FlixbusAsync(ct)))
@@ -289,6 +333,9 @@ app.MapGet("/api/stcp/tic", async (TempoRealAcesso acesso, CancellationToken ct)
 app.MapGet("/api/cp/tic", async (TempoRealAcesso acesso, CancellationToken ct) => Results.Ok(await acesso.CpAsync(ct)))
     .RequireAuthorization();
 app.MapGet("/api/metro/tic", async (TempoRealAcesso acesso, CancellationToken ct) => Results.Ok(await acesso.MetroAsync(ct)))
+    .RequireAuthorization();
+// Trânsito na zona do Porto: não é de nenhum operador, igual para todos os utilizadores.
+app.MapGet("/api/transito/porto", (TransitoPorto transito) => Results.Ok(transito.Atual))
     .RequireAuthorization();
 // Rasto dos últimos 10 min por veículo: { "stcp:1832": [[lon, lat, unixSeg], ...], ... }
 app.MapGet("/api/tempo-real/rastos", async (TempoRealAcesso acesso, CancellationToken ct) => Results.Ok((await acesso.RastosAsync(ct)).ToDictionary(

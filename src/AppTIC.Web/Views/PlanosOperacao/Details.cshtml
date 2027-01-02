@@ -61,6 +61,11 @@
     </div>
 </div>
 
+<h2 class="h5"><i class="bi bi-speedometer2"></i> Indicadores</h2>
+<div class="plano-indicadores mb-4" data-url="@Url.Action("Indicadores", new { id = p.Id })" data-ano="@p.Ano" data-plano="@Url.Action("Details", new { id = "" })" data-circulacoes="@Url.Action("Index", "Circulacoes", new { planoId = p.Id })" aria-live="polite">
+    <div class="card"><div class="card-body text-muted small"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span> A calcular os indicadores…</div></div>
+</div>
+
 <h2 class="h5"><i class="bi bi-box-arrow-in-down"></i> Importações deste plano</h2>
 <div class="card mb-3">
     <table class="table table-sm table-hover mb-0 small align-middle">
@@ -91,4 +96,8 @@
             <li><a asp-action="Details" asp-route-id="@o.Id">@o.Codigo</a> <span class="badge plano-@o.Estado">@o.Estado.DisplayName()</span></li>
         }
     </ul>
+}
+
+@section Scripts {
+    <script src="~/js/plano-indicadores.js" asp-append-version="true"></script>
 }

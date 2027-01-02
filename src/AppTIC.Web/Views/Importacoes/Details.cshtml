@@ -1,8 +1,10 @@
 @model ImportacaoDetalhe
+@inject Microsoft.Extensions.Options.IOptions<GtfsOptions> Gtfs
 @{
     var imp = Model.Importacao;
     var excel = imp.Origem == ImportacaoOrigem.Excel;
     ViewData["Title"] = $"Importação #{imp.Id}";
+    ViewData["Carregamento"] = excel; // a revisão demora: a página fica bloqueada até estar completa
     var pendente = imp.Estado == ImportacaoEstado.Pendente;
     var pv = Model.Preview;
     var cmp = Model.Comparacao;
@@ -35,7 +37,14 @@
         }
         else if (imp.GtfsFeedId is { } feedId)
         {
-            <a class="btn btn-primary" asp-controller="GtfsFeeds" asp-action="Importar" asp-route-id="@feedId" asp-route-importacaoId="@imp.Id"><i class="bi bi-arrow-repeat"></i> Voltar a importar</a>
+            @if (Gtfs.Value.ImportarCirculacoes)
+            {
+                <a class="btn btn-primary" asp-controller="GtfsFeeds" asp-action="Importar" asp-route-id="@feedId" asp-route-importacaoId="@imp.Id"><i class="bi bi-arrow-repeat"></i> Voltar a importar</a>
+            }
+            else
+            {
+                <button type="button" class="btn btn-primary" disabled title="Desativado: o GTFS só serve para cruzar com as circulações e o tempo real."><i class="bi bi-arrow-repeat"></i> Voltar a importar</button>
+            }
             <a class="btn btn-outline-secondary" asp-controller="GtfsFeeds" asp-action="Details" asp-route-id="@feedId"><i class="bi bi-file-earmark-zip"></i> Feed</a>
         }
         <a class="btn btn-outline-secondary" asp-controller="Circulacoes" asp-action="Index" asp-route-importacaoId="@imp.Id"><i class="bi bi-bus-front"></i> Circulações (@Model.NumCirculacoes)</a>
@@ -106,15 +115,27 @@
 @if (destino is not null)
 {
     var servico = new Dictionary<string, string> { ["id"] = imp.Id.ToString(), ["escolher"] = "true", ["feedId"] = Model.FeedId?.ToString() ?? "" };
-    <form method="get" asp-action="Details" asp-route-id="@imp.Id">
+    <form method="get" asp-action="Details" asp-route-id="@imp.Id" data-carregar="true">
         @if (Model.FeedId is not null) { <input type="hidden" name="feedId" value="@Model.FeedId" /> }
         <input type="hidden" name="escolher" value="true" />
+        @if (Model.OperadoresDesconhecidos.Count > 0)
+        {
+            <div class="alert alert-warning small">
+                <strong>@Model.OperadoresDesconhecidos.Count operador(es) da folha não existem na aplicação</strong> (a associação é pelo NIF):
+                @string.Join("; ", Model.OperadoresDesconhecidos.Select(o => $"{o.Nome} ({o.Nif})")).
+                As suas circulações não são importadas: crie-os em <a class="alert-link" asp-controller="Operadores" asp-action="Index">Operadores</a> (ou corrija o NIF) ou
+                <div class="form-check mt-1">
+                    <input class="form-check-input" type="checkbox" id="criarOperadores" name="criarOperadores" value="true" checked="@Model.CriarOperadores" onchange="this.form.requestSubmit()" />
+                    <label class="form-check-label" for="criarOperadores">criar estes operadores com os dados da folha "info_operador"</label>
+                </div>
+            </div>
+        }
         <div class="card mb-3 border-primary-subtle">
             <div class="card-body small">
                 <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
                     <span class="fw-semibold"><i class="bi bi-ui-checks"></i> O que importar do ficheiro</span>
-                    <a class="btn btn-sm btn-outline-secondary ms-auto" asp-action="Details" asp-route-id="@imp.Id" asp-route-feedId="@Model.FeedId">Tudo</a>
-                    <a class="btn btn-sm btn-outline-secondary"
+                    <a class="btn btn-sm btn-outline-secondary ms-auto" data-carregar="true" asp-action="Details" asp-route-id="@imp.Id" asp-route-feedId="@Model.FeedId">Tudo</a>
+                    <a class="btn btn-sm btn-outline-secondary" data-carregar="true"
                        href="@Url.Action("Details", servico)&amp;partes=@PartesPlano.Horarios&amp;partes=@PartesPlano.Percursos&amp;partes=@PartesPlano.Calendarios">Só horários, percursos e calendários</a>
                 </div>
                 <partial name="_PartesExcel" model="Model.Partes" view-data='new ViewDataDictionary(ViewData) { ["Atualizar"] = true }' />
@@ -141,7 +162,7 @@
     else
     {
     <p class="text-muted small">
-        Cria os <strong>operadores</strong> em falta (NIF; os existentes não são alterados), cria ou atualiza as <strong>paragens</strong>
+        Associa as circulações aos <strong>operadores</strong> que já existem (pelo NIF; não são alterados; uma circulação pode passar para outro operador do mesmo grupo), cria ou atualiza as <strong>paragens</strong>
         (código = <code>paragem_id</code>) e as <strong>circulações</strong> (ID de viagem = <code>viagem_id</code>) com todos os campos da folha,
         o <strong>percurso</strong> (a partir da paragem do TIC), as <strong>horas no TIC</strong> e o <strong>calendário</strong>.
         Nas circulações já existentes, os dias são substituídos apenas dentro do intervalo do calendário da folha
@@ -150,6 +171,7 @@
             <span>(@i0.ToString("dd/MM/yyyy") – @pv.Fim?.ToString("dd/MM/yyyy"))</span>
         }
         e os períodos de horas no TIC editados à mão mantêm-se.
+        As <strong>declarações</strong> (DCP) são geridas na aplicação: cada circulação mantém a que tem e o ficheiro não cria declarações nem lhes muda a versão.
     </p>
     }
     @if (pv.Terminam + pv.Iniciam > 0 && (completa || pv.Partes.HasFlag(PartesPlano.Horarios) || pv.Novas > 0))
@@ -224,9 +246,18 @@
         </div>
     }
 
+    @if (Model.Alteracoes is { } alteracoes)
+    {
+        <h2 class="h5"><i class="bi bi-file-earmark-diff"></i> Relatório de alterações <small class="text-muted">reveja antes de aplicar; fica guardado com a aplicação</small></h2>
+        <partial name="_Alteracoes" model="alteracoes" />
+        <div class="mb-4"></div>
+    }
+
     <form method="post" asp-action="Aplicar" asp-route-id="@imp.Id" class="card mb-4"
-          data-confirmar="@destino!.Confirmacao" data-desativar="true">
+          data-confirmar="@(destino!.Confirmacao is null ? null : destino.Confirmacao + " Os planos substituídos vão para o caixote de lixo, de onde podem ser repostos.")" data-desativar="true" data-carregar="true">
         <partial name="_DestinoPlanoHidden" model="destino" />
+        <input type="hidden" name="assinatura" value="@Model.Alteracoes?.Assinatura" />
+        <input type="hidden" name="criarOperadores" value="@(Model.CriarOperadores ? "true" : "false")" />
         @foreach (var parte in pv.Partes.Separar()) { <input type="hidden" name="partes" value="@parte" /> }
         <table class="table table-sm table-hover mb-0 small align-middle">
             <thead>
@@ -268,13 +299,14 @@
     </form>
 
     <h2 class="h5"><i class="bi bi-arrow-left-right"></i> Comparação com o GTFS</h2>
-    <form method="get" asp-action="Details" asp-route-id="@imp.Id" class="row g-2 align-items-end small mb-2">
+    <form method="get" asp-action="Details" asp-route-id="@imp.Id" data-carregar="true" class="row g-2 align-items-end small mb-2">
         <partial name="_DestinoPlanoHidden" model="destino" />
+        @if (Model.CriarOperadores) { <input type="hidden" name="criarOperadores" value="true" /> }
         <input type="hidden" name="escolher" value="true" />
         @foreach (var parte in pv.Partes.Separar()) { <input type="hidden" name="partes" value="@parte" /> }
         <div class="col-md-6">
             <label class="form-label" for="feedId">Feed GTFS (filtrado TIC) a comparar</label>
-            <select class="form-select form-select-sm" id="feedId" name="feedId" onchange="this.form.submit()">
+            <select class="form-select form-select-sm" id="feedId" name="feedId" onchange="this.form.requestSubmit()">
                 @if (Model.FeedId is null) { <option value="">Escolha o feed…</option> }
                 @foreach (var f in Model.Feeds)
                 {
@@ -354,6 +386,32 @@
             </e-grid-columns>
         </ejs-grid>
     }
+}
+
+@if (Model.Relatorios.Count > 0)
+{
+    <h2 class="h5 mt-4"><i class="bi bi-file-earmark-diff"></i> Relatórios de alterações guardados</h2>
+    <div class="card mb-3">
+        <table class="table table-sm table-hover mb-0 small align-middle">
+            <thead>
+                <tr><th>Relatório</th><th>Aplicada</th><th>Modo</th><th>Planos antes</th><th>Planos depois</th>
+                    <th class="text-end">Novas</th><th class="text-end">Fora do ficheiro</th><th class="text-end">Alteradas</th><th class="text-end">Iguais</th><th class="text-end">Não importadas</th></tr>
+            </thead>
+            <tbody>
+                @foreach (var rel in Model.Relatorios)
+                {
+                    <tr>
+                        <td><a asp-action="Relatorio" asp-route-id="@rel.Id" class="fw-semibold">#@rel.Id</a></td>
+                        <td>@rel.CriadoEm.ToLocalTime().ToString("dd/MM/yyyy HH:mm") @rel.Utilizador</td>
+                        <td>@rel.Modo.DisplayName()</td>
+                        <td>@rel.PlanosAntes</td><td>@rel.PlanosDepois</td>
+                        <td class="text-end">@rel.Novas</td><td class="text-end">@rel.Removidas</td><td class="text-end">@rel.Alteradas</td>
+                        <td class="text-end">@rel.Iguais</td><td class="text-end">@rel.Conflitos</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
 }
 
 <h2 class="h5 mt-4">Registo da importação</h2>

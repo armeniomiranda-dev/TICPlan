@@ -1,0 +1,34 @@
+@model List<Alerta>
+@{ ViewData["Title"] = "Alertas"; }
+<div class="page-header">
+    <h1>Alertas</h1>
+    @if (Model.Any(a => a.LidoEm is null))
+    {
+        <form method="post" asp-action="LerTodos"><button type="submit" class="btn btn-outline-secondary btn-sm"><i class="bi bi-check2-all"></i> Marcar todos como lidos</button></form>
+    }
+</div>
+@if (Model.Count == 0)
+{
+    <p class="text-body-secondary">Não há alertas.</p>
+}
+<div class="list-group">
+    @foreach (var a in Model)
+    {
+        <div class="list-group-item d-flex flex-wrap justify-content-between gap-3">
+            <div>
+                <div class="@(a.LidoEm is null ? "fw-semibold" : "")">@a.Titulo</div>
+                <div class="small">@a.Mensagem</div>
+                <div class="small text-body-secondary">
+                    @a.CriadoEm.ToLocalTime().ToString("dd/MM/yyyy HH:mm")
+                    @if (a.LidoEm is { } lido) { <text> · lido por @a.LidoPor em @lido.ToLocalTime().ToString("dd/MM HH:mm")</text> }
+                    @if (a.EmailEnviadoEm is { } enviado) { <text> · email enviado às @enviado.ToLocalTime().ToString("HH:mm")</text> }
+                    else if (a.EmailErro is { } erro) { <span class="text-danger"> · email não enviado: @erro</span> }
+                    else { <text> · email por enviar</text> }
+                </div>
+            </div>
+            <form method="post" asp-action="Abrir" asp-route-id="@a.Id" class="align-self-center">
+                <button type="submit" class="btn btn-sm btn-outline-primary">@(a.Caminho is null ? "Marcar como lido" : "Abrir")</button>
+            </form>
+        </div>
+    }
+</div>

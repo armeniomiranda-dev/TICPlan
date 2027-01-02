@@ -285,6 +285,7 @@ Configuração (`appsettings.json` ou variáveis de ambiente, ex. `ConnectionStr
 - `ConnectionStrings:DefaultConnection` – ligação PostgreSQL. Tem a palavra-passe, por isso não fica no repositório: em desenvolvimento usa user-secrets (ver acima), no servidor a variável de ambiente `ConnectionStrings__DefaultConnection` (ver instalação no IIS). Sem ela a aplicação não arranca
 - `Seed:AdminEmail`, `Seed:AdminPassword` – primeiro Admin (só é criado se não existir)
 - `Syncfusion:LicenseKey` – chave de licença Syncfusion (sem ela aparece o aviso de versão de avaliação); não fica no repositório: em desenvolvimento usa user-secrets (`dotnet user-secrets set "Syncfusion:LicenseKey" "<chave>" -p src/AppTIC.Web`), no servidor a variável de ambiente `Syncfusion__LicenseKey` (ver instalação no IIS); `Syncfusion:Version` deve coincidir com o pacote NuGet
+- `Transito:ApiKey` – chave da TomTom Traffic API para o trânsito no mapa do Tempo real (sem ela o trânsito fica desligado); não fica no repositório: em desenvolvimento usa user-secrets (`dotnet user-secrets set "Transito:ApiKey" "<chave>" -p src/AppTIC.Web`), no servidor a variável de ambiente `Transito__ApiKey` (como as outras chaves, na instalação no IIS)
 - `Gtfs:StoragePath` – pasta dos .zip (por omissão `App_Data/gtfs`, um subdiretório por login); `Gtfs:MaxUploadBytes`
 - `Database:MigrateOnStartup` – aplica migrações no arranque (true por omissão)
 
@@ -351,6 +352,12 @@ os `stop_id` definidos na ficha do operador (campo "Paragens do TIC no GTFS"); s
 `Gtfs:ParagensTicPorOmissao` do `appsettings.json` (RNE `100`, FlixBus `cd022a5c-…`, CP `94_2006`, STCP `TIC1-3`/`CMP1,2,5,6`,
 Metro `5703`). Os `stop_id` são os originais de cada feed, sem o sufixo de origem (`_S2JE`, `_5G5E`, …) que o GTFS_Agg acrescenta.
 
+**Cruzamento** (página do feed › Cruzar com circulações, e coluna "Circulação" no Tempo real): para já o GTFS não cria circulações,
+só serve para as cruzar, sempre com o GTFS filtrado TIC (`Gtfs:ImportarCirculacoes: true` volta a ativar a importação). O código da
+circulação sai do `trip_id`: FlixBus `1000-10-0900032027-PGA#LBO-00` → `1000TN10`; Rede Expressos (RNE e operadores do grupo)
+`101101-00602-8-0`, com `-` ou `:`, → `006-02`. Depois compara-se o `departure_time` no TIC com a partida ou a chegada da circulação
+nesse dia. As horas passam do `agency_timezone` (a FlixBus publica em UTC) para a hora de Lisboa.
+
 ## Planos de operação (Dados › Planos de operação, só Admin)
 
 Um plano por operador (ou grupo) e ano civil, com o código `TIC-Ano-Operador-Número`. **Gerar plano** cria os planos de um
@@ -389,6 +396,56 @@ mudasse, anulava-se. Faça uma cópia da base antes de a aplicar.
 O Admin vê todos os operadores. Os utilizadores dos operadores só recebem os dados do seu operador (ou dos do seu grupo), na
 página e na API (`TempoRealAcesso`). FlixBus, STCP, CP e Metro do Porto são reconhecidos pelo nome do operador; os restantes, sem
 tempo real, aparecem pelo horário registado.
+
+**Trânsito**: o mapa mostra acidentes, congestionamentos, obras e cortes da TomTom (`TransitoPorto`), só no retângulo da zona do
+Porto (`Transito:LongitudeMin`, `LatitudeMin`, `LongitudeMax`, `LatitudeMax`), igual para todos os utilizadores. O plano gratuito dá
+2500 pedidos por mês; um job Quartz (`TransitoJob`) faz no máximo 2475 (`MaxPedidosMes`, 1% abaixo), espalhados pelo mês: cerca de
+um a cada 18 minutos, haja ou não alguém na página. A contagem fica em `Transito:StoragePath` e sobrevive a reinícios, mas é de cada
+instalação: com a mesma chave em desenvolvimento e no servidor, divida o limite pelos dois ou use `Transito:Ativo = false` num deles.
+No IIS o application pool tem de ficar sempre ligado (senão o job para ao fim de 20 minutos sem visitas):
+`appcmd set apppool AppTIC /startMode:AlwaysRunning /processModel.idleTimeout:00:00:00` e, para arrancar sem visitas,
+`appcmd set app "ticplanner.mobtporto.pt/" /preloadEnabled:true`. O NAP Portugal (DATEX II) não é usado: em 02/01/2027 só publicava uma obra em todo o país, fora do Porto.
+
+## API dos operadores (`/api/v1`)
+
+OAuth 2, *client credentials*. O Admin cria os clientes em **API**: cada um age em nome de um utilizador do operador, com os
+mesmos filtros das páginas. O segredo só se mostra ao criar ou renovar. Desativar o cliente ou o utilizador corta o acesso de
+imediato, mesmo com tokens ainda válidos (duram 1 hora).
+
+```bash
+curl -d grant_type=client_credentials -d client_id=<id> --data-urlencode client_secret=<segredo> https://ticplanner.mobtporto.pt/api/oauth/token
+curl -H "Authorization: Bearer <token>" -H "Content-Type: application/json" -d '<corpo>' https://ticplanner.mobtporto.pt/api/v1/matriculas
+```
+
+| Endpoint | Corpo | Efeito |
+|---|---|---|
+| `POST /circulacoes/dias/adicionar` | `{"Viagem":"V1","Datas":["2027-03-20"],"Horario":"H1","Motivo":"Reforço"}` | Cria um **pedido** de alteração de dias (202) e um alerta para o Admin |
+| `POST /circulacoes/dias/retirar` | igual | Igual, para os dias deixarem de se realizar |
+| `GET /pedidos/{id}` | | Estado do pedido e resposta |
+| `GET /matriculas?data=2027-03-11` | | Serviços do dia (por omissão amanhã), matrículas e até quando se alteram |
+| `POST /matriculas` | `{"Data":"2027-03-11","Servicos":[{"Viagem":"V1","Matricula":"AA00BB","Desdobramentos":["CC11DD"]}]}` | Substitui as matrículas de cada serviço |
+
+- A circulação indica-se por `Viagem` (ID de viagem) ou `IdTic`. `Horario` só é preciso se houver vários horários. `Motivo` é opcional.
+- **Dias**: de amanhã ao fim do ano seguinte, um ano por pedido. O plano só muda quando o Admin aceita, como nos outros pedidos.
+  Se alguma data for inválida nada é gravado (422, com os motivos).
+- **Matrículas**: cada dia abre na véspera e cada serviço altera-se até 30 minutos antes da entrada planeada no terminal
+  (`Operacao:AntecedenciaMatriculasMinutos`), o mesmo prazo da página Matrículas do dia seguinte. Cada serviço é aceite ou rejeitado por si; 422 só se todos forem rejeitados.
+- **Desdobramentos**: na Exportação, o serviço sai uma vez por viatura, a principal primeiro. As matrículas geradas ou
+  acrescentadas na simulação de operação não saem na exportação.
+
+**Plano MatriculasD1** (`matriculas_d1`): um job Quartz (`Operacao:CronMatriculasD1`, 00:05, e no arranque) abre o dia seguinte,
+fecha o anterior e apaga o que tem mais de 5 anos (`Operacao:RetencaoMatriculasAnos`) desta tabela, de `matricula_registos` e de
+`plano_viaturas`. `matricula_registos` guarda cada alteração (quem, quando, por onde). Nenhuma das duas primeiras depende das
+circulações, para o histórico se manter quando um plano é substituído. Vê-se em Matrículas do dia seguinte › Histórico. Como o
+trânsito, precisa do application pool sempre ligado; se esteve parado, o job recupera os dias em falta no arranque.
+
+**TimescaleDB** (opcional): as chaves já incluem a data. Com a extensão instalada, [`database/timescale_matriculas.sql`](database/timescale_matriculas.sql)
+converte as duas tabelas em hypertables.
+
+**Alertas**: aparecem no sino do menu dos Admin e seguem por email, com novas tentativas se o servidor falhar. Configuração em
+`Email` (`Servidor`, `Porta`, `Seguranca`, `Utilizador`, `Remetente`, `Destinatarios`, `UrlBase`); sem `Servidor` e `Remetente` não se envia
+nada, e sem `Destinatarios` vai para todos os Admin ativos. A palavra-passe (`Email:Password`) não fica no repositório: user-secrets em
+desenvolvimento, variável de ambiente `Email__Password` no application pool.
 
 ## Calendários e feriados
 

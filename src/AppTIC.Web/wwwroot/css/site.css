@@ -32,6 +32,7 @@ main { flex: 1; }
 .dias-circula { max-height: 32rem; overflow: auto; }
 .dias-circula thead th { position: sticky; top: 0; background: var(--bs-body-bg); }
 .horario-cor { display: inline-block; width: .8rem; height: .8rem; border-radius: .2rem; vertical-align: -1px; }
+.dcp-abrir[aria-expanded="false"] .bi { display: inline-block; transform: rotate(-90deg); }
 .fc a { text-decoration: none; color: inherit; }
 .fc .fc-col-header-cell-cushion { font-weight: 600; }
 
@@ -59,3 +60,18 @@ main { flex: 1; }
 .cal-dia.feriado { border-color: #dc3545; }
 .cal-dia.excecao { box-shadow: inset 0 -3px 0 #fd7e14; }
 .cal-feriados { max-height: 330px; overflow-y: auto; }
+
+/* Indicador que bloqueia a página enquanto carrega (appTic.carregar) */
+.carregamento { position: fixed; inset: 0; z-index: 2000; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, .45); cursor: wait; outline: 0; }
+.carregamento[hidden] { display: none; }
+.carregamento-caixa { display: flex; align-items: center; gap: .75rem; padding: 1rem 1.5rem; border-radius: .5rem; background: var(--bs-body-bg); color: var(--bs-body-color); box-shadow: 0 .5rem 1.5rem rgba(0, 0, 0, .3); }
+
+/* Indicadores do plano de operação */
+.ind-valor { font-family: 'Space Grotesk', 'Figtree', sans-serif; font-size: 1.7rem; font-weight: 600; line-height: 1.2; }
+.ind-linha { display: grid; grid-template-columns: minmax(6rem, 13rem) 1fr 3.5rem 5rem; gap: .5rem; align-items: center; margin-bottom: .35rem; }
+.ind-barra { height: .75rem; border-radius: 0 4px 4px 0; min-width: 2px; }
+.ind-calor { border-collapse: separate; border-spacing: 2px; width: 100%; min-width: 46rem; font-size: .75rem; table-layout: fixed; }
+.ind-calor th { font-weight: 500; color: var(--bs-secondary-color); text-align: center; }
+.ind-calor th[scope=row] { text-align: left; }
+.ind-calor td { text-align: center; border-radius: 3px; padding: .3rem 0; }
+.ind-calor td:hover { outline: 2px solid var(--bs-body-color); }

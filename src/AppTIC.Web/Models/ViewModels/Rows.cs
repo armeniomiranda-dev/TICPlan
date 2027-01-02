@@ -70,6 +70,12 @@ public record DeclaracaoAnoCirculacaoRow(int DeclaracaoId, string Codigo, int An
     string ViagemId, string? IdTic, string Operador, string? LinhaId, string? DesignacaoLinha, string? Origem, string? Destino,
     string? Chegada, string? Partida, DateTime? Primeiro, DateTime? Ultimo);
 
+/// <summary>Circulação no detalhe de uma declaração: o mesmo serviço nos planos de todos os anos, com os seus horários.</summary>
+public record DeclaracaoServico(int CirculacaoId, string ViagemId, string? IdTic, string Operador, string? LinhaId, string? DesignacaoLinha,
+    IReadOnlyList<DeclaracaoHorario> Horarios);
+public record DeclaracaoHorario(TimeOnly? Chegada, TimeOnly? Partida, AppTIC.Web.Models.Domain.HoraCalculada Calculada, string? TripId,
+    IReadOnlyList<string> Percurso, IReadOnlyList<(DateOnly De, DateOnly Ate)> Periodos, int Dias, int? AnoPlano);
+
 /// <summary>Opção da lista de circulações a associar a uma declaração (agrupadas pela declaração atual).</summary>
 public record CirculacaoOpcao(int Value, string Text, string Grupo);
 

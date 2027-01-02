@@ -1,5 +1,3 @@
-using System.Text.RegularExpressions;
-
 namespace AppTIC.Web.Services;
 
 /// <summary>
@@ -16,22 +14,17 @@ public record PainelPublicoDia(
     DateTimeOffset? TempoRealObtidoEm, string? TempoRealErro);
 
 /// <summary>Painel ao público com o horário do dia, substituído pelo tempo real da FlixBus quando existe.</summary>
-public static partial class PainelPublico
+public static class PainelPublico
 {
     /// <summary>Distância máxima entre a hora do horário e a hora planeada pela FlixBus para serem a mesma viagem.</summary>
     public const int ToleranciaMinutos = 90;
 
-    [GeneratedRegex(@"^(?<linha>[A-Za-z0-9]+)-(?<viagem>\d+)-")]
-    private static partial Regex ViagemFlix();
-
-    /// <summary>Linha e nº de viagem FlixBus a partir do ID de viagem (ex.: "1000-10-0900102026-PGA#LBO-00" → 1000, 10).</summary>
+    /// <summary>Linha e nº de viagem FlixBus a partir do ID de viagem (ex.: "1000-10-0900102026-PGA#LBO-00" ou "1000TN10" → 1000, 10).</summary>
     public static (string Linha, int Viagem)? ChaveFlixbus(SimulacaoPassagem p)
     {
         var flix = p.Operador.Contains("flix", StringComparison.OrdinalIgnoreCase)
                    || p.Linha?.StartsWith("flix", StringComparison.OrdinalIgnoreCase) == true;
-        if (!flix) return null;
-        var m = ViagemFlix().Match(p.ViagemId);
-        return m.Success ? (m.Groups["linha"].Value, int.Parse(m.Groups["viagem"].Value)) : null;
+        return flix ? CodigoCirculacao.LinhaViagemFlixbus(p.ViagemId) : null;
     }
 
     public static PainelPublicoDia Montar(DateOnly dia, IReadOnlyList<SimulacaoPassagem> passagens, FlixbusSnapshot flix)

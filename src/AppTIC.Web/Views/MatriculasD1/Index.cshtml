@@ -19,15 +19,18 @@
     <div>
         <h1 class="h3 mb-1"><i class="bi bi-truck-front"></i> Matrículas do dia seguinte</h1>
         <p class="text-body-secondary small mb-0">
-            Indique, até às <strong>@Model.Prazo.ToString("HH:mm") da véspera</strong>, a matrícula da viatura que vai fazer cada serviço no TIC
+            Indique, até <strong>@Model.AntecedenciaMinutos minutos antes da entrada planeada</strong> de cada serviço, a matrícula da viatura que vai fazer cada serviço no TIC
             (num desdobramento, uma por viatura). À entrada, a barreira reconhece a matrícula e faz o check-in automático no cais planeado.
             As matrículas não se partilham entre operadores (só dentro do mesmo grupo).
         </p>
     </div>
-    @if (Utilizador.IsAdmin)
-    {
-        <a class="btn btn-outline-secondary btn-sm" asp-controller="Operacao" asp-action="Plano" asp-route-data="@dia"><i class="bi bi-upc-scan"></i> Simulação deste dia</a>
-    }
+    <div class="d-flex gap-2">
+        <a class="btn btn-outline-secondary btn-sm" asp-action="Historico" asp-route-data="@dia"><i class="bi bi-clock-history"></i> Histórico</a>
+        @if (Utilizador.IsAdmin)
+        {
+            <a class="btn btn-outline-secondary btn-sm" asp-controller="Operacao" asp-action="Plano" asp-route-data="@dia"><i class="bi bi-upc-scan"></i> Simulação deste dia</a>
+        }
+    </div>
 </div>
 
 <form method="get" class="op-toolbar mb-2 align-items-end">
@@ -50,9 +53,9 @@
     }
     <div class="small pb-1">
         <span class="badge text-bg-@(com == Model.Linhas.Count && com > 0 ? "success" : com == 0 ? "secondary" : "warning")">@com / @Model.Linhas.Count serviços com matrícula</span>
-        @if (Model.Editavel)
+        @if (Utilizador.IsAdmin)
         {
-            <span class="text-body-secondary ms-1">Prazo: @Model.Prazo.ToString("dddd, dd/MM 'às' HH:mm", pt)@(Utilizador.IsAdmin ? " (o Admin pode alterar depois do prazo)" : "")</span>
+            <span class="text-body-secondary ms-1">O Admin pode alterar depois do prazo.</span>
         }
     </div>
     @if (Model.Dia != amanha)
@@ -61,7 +64,7 @@
     }
 </form>
 
-@if (!Model.Editavel)
+@if (Model.Bloqueio is not null)
 {
     <div class="alert alert-warning py-2 small"><i class="bi bi-lock"></i> @Model.Bloqueio</div>
 }
@@ -135,7 +138,7 @@
                                         <td>@s.ViagemId@if (!string.IsNullOrWhiteSpace(s.IdTic)) { <div class="small text-body-secondary">ID TIC @s.IdTic</div> }</td>
                                         <td class="small">@(s.Origem ?? "—") → @(s.Destino ?? "—")</td>
                                         <td>
-                                            @if (Model.Editavel)
+                                            @if (l.Editavel)
                                             {
                                                 <input name="m[@s.CirculacaoId]" value="@string.Join(", ", l.Matriculas)" list="d1-frota-@s.OperadorId"
                                                        class="form-control form-control-sm font-monospace text-uppercase @(l.Avisos.Count > 0 ? "is-warning" : "")"
@@ -146,6 +149,10 @@
                                                 @foreach (var m in l.Matriculas) { <span class="chapa me-1">@m</span> }
                                                 @if (l.Matriculas.Count == 0) { <span class="text-body-secondary small">—</span> }
                                             }
+                                            <div class="small text-body-secondary">
+                                                @if (!l.Editavel) { <i class="bi bi-lock"></i> }
+                                                @(l.Limite < DateTime.Now ? "O prazo terminou" : "Até") @l.Limite.ToString(DateOnly.FromDateTime(l.Limite) == Model.Dia ? "'às' HH:mm" : "dd/MM 'às' HH:mm")
+                                            </div>
                                             @foreach (var a in l.Avisos)
                                             {
                                                 <div class="small text-warning-emphasis"><i class="bi bi-exclamation-triangle"></i> @a</div>
@@ -228,7 +235,12 @@
             const form = document.getElementById('d1-form');
             let mudou = false;
             form?.addEventListener('input', e => { if (e.target.name?.startsWith('m[')) mudou = true; });
-            form?.addEventListener('submit', () => { mudou = false; });
+            // Só envia o que mudou aqui, para não repor valores antigos por cima do que entretanto chegou pela API.
+            form?.addEventListener('submit', () => {
+                mudou = false;
+                form.querySelectorAll('input[name^="m["]').forEach(i => { i.disabled = i.value === i.defaultValue; });
+            });
+            window.addEventListener('pageshow', () => form?.querySelectorAll('input[name^="m["]').forEach(i => { i.disabled = false; }));
             window.addEventListener('beforeunload', e => { if (mudou) { e.preventDefault(); e.returnValue = ''; } });
         })();
     </script>

@@ -132,6 +132,13 @@ public class ImportacaoDetalhe
     public DestinoPlanoVm? Destino { get; set; }
     /// <summary>Partes do ficheiro a importar.</summary>
     public AppTIC.Web.Models.Domain.PartesPlano Partes { get; set; } = AppTIC.Web.Models.Domain.PartesPlano.Todas;
+    /// <summary>Relatório de alterações: o ficheiro comparado com os planos em vigor (antes de aplicar).</summary>
+    public AppTIC.Web.Services.RelatorioAlteracoes? Alteracoes { get; set; }
+    /// <summary>Relatórios guardados nas aplicações anteriores deste lote.</summary>
+    public List<RelatorioResumo> Relatorios { get; init; } = [];
+    /// <summary>Operadores da folha (NIF e nome) que não existem na aplicação.</summary>
+    public List<(string Nif, string Nome)> OperadoresDesconhecidos { get; set; } = [];
+    public bool CriarOperadores { get; init; }
     /// <summary>O ficheiro guardado não pôde ser lido.</summary>
     public string? Erro { get; set; }
 
@@ -142,3 +149,10 @@ public class ImportacaoDetalhe
     /// <summary>Circulações já existentes com o trip_id das viagens correspondidas, por lote de importação.</summary>
     public List<(int? Lote, int Total)> Duplicadas { get; set; } = [];
 }
+
+/// <summary>Relatório de alterações guardado, sem o conteúdo.</summary>
+public record RelatorioResumo(int Id, DateTime CriadoEm, string? Utilizador, AppTIC.Web.Models.Domain.ModoPlano Modo, string? PlanosAntes, string? PlanosDepois,
+    int Novas, int Removidas, int Alteradas, int Iguais, int Conflitos);
+
+/// <summary>Página de um relatório de alterações guardado.</summary>
+public record RelatorioGuardado(AppTIC.Web.Models.Domain.ImportacaoRelatorio Registo, AppTIC.Web.Services.RelatorioAlteracoes Dados);

@@ -77,3 +77,38 @@ public class Importacao : OwnedEntity
 
     public List<Circulacao> Circulacoes { get; set; } = [];
 }
+
+/// <summary>
+/// Relatório de alterações de uma aplicação de um ficheiro Excel: o ficheiro comparado com os planos que estavam em vigor,
+/// tal como eram imediatamente antes de a importação os alterar. Fica guardado para auditoria (não muda depois).
+/// </summary>
+public class ImportacaoRelatorio
+{
+    public int Id { get; set; }
+    /// <summary>Importação aplicada (null se o lote foi eliminado depois: o relatório mantém-se).</summary>
+    public int? ImportacaoId { get; set; }
+    public Importacao? Importacao { get; set; }
+
+    public DateTime CriadoEm { get; set; } = DateTime.UtcNow;
+    [StringLength(256)] public string? Utilizador { get; set; }
+
+    public ModoPlano Modo { get; set; }
+    public PartesPlano Partes { get; set; }
+
+    /// <summary>Ficheiro aplicado (o da importação pode ser atualizado depois).</summary>
+    [StringLength(260)] public string? NomeFicheiro { get; set; }
+    [StringLength(64)] public string? Sha256 { get; set; }
+
+    /// <summary>Códigos dos planos comparados (os que estavam em vigor) e dos que ficaram em vigor.</summary>
+    [StringLength(1000)] public string? PlanosAntes { get; set; }
+    [StringLength(1000)] public string? PlanosDepois { get; set; }
+
+    public int Novas { get; set; }
+    public int Removidas { get; set; }
+    public int Alteradas { get; set; }
+    public int Iguais { get; set; }
+    public int Conflitos { get; set; }
+
+    /// <summary>RelatorioAlteracoes em JSON comprimido (gzip).</summary>
+    public byte[] Conteudo { get; set; } = [];
+}

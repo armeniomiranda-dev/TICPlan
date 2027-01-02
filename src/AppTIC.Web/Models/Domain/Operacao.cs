@@ -36,6 +36,11 @@ public class PlanoViatura
     [Required, StringLength(15)]
     public string Matricula { get; set; } = string.Empty;
 
+    /// <summary>Viatura de desdobramento: reforço da viatura principal do serviço.</summary>
+    public bool Desdobramento { get; set; }
+
+    public OrigemMatricula Origem { get; set; }
+
     public DateTime CriadoEm { get; set; } = DateTime.UtcNow;
 
     [StringLength(256)]

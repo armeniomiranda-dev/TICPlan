@@ -23,7 +23,8 @@ public record LinhaPlaneamento(
 /// <summary>
 /// Exportação do planeamento (diário a anual) no formato do ficheiro "Horarios.csv" do terminal
 /// (sem as colunas periodo e DataInicio). Uma linha por circulação e dia; a Data é a de saída do terminal
-/// (dia seguinte quando a partida é depois da meia-noite), HoraE a entrada e Hora a saída.
+/// (dia seguinte quando a partida é depois da meia-noite), HoraE a entrada e Hora a saída. Com matrículas indicadas para o
+/// dia, um serviço com desdobramentos sai uma vez por viatura, a principal primeiro; as da simulação não contam.
 /// </summary>
 public class ExportacaoPlaneamento(ApplicationDbContext db, IConfiguration config, ICaisService cais)
 {
@@ -92,6 +93,11 @@ public class ExportacaoPlaneamento(ApplicationDbContext db, IConfiguration confi
                 .Where(d => ids.Contains(d.CirculacaoId) && d.Data >= desde && d.Data <= fim)
                 .Select(d => new { d.CirculacaoId, d.Data, d.Horario!.Chegada, d.Horario.Partida, d.Horario.Calculada }).ToListAsync(ct);
 
+            var matriculas = (await db.PlanoViaturas.AsNoTracking()
+                    .Where(v => ids.Contains(v.CirculacaoId) && v.Data >= desde && v.Data <= fim && v.Origem != OrigemMatricula.Simulacao)
+                    .OrderBy(v => v.Desdobramento).ThenBy(v => v.Id).Select(v => new { v.CirculacaoId, v.Data, v.Matricula }).ToListAsync(ct))
+                .ToLookup(v => (v.CirculacaoId, v.Data), v => v.Matricula);
+
             var linhas = new List<LinhaPlaneamento>();
             foreach (var d in dias)
             {
@@ -102,7 +108,8 @@ public class ExportacaoPlaneamento(ApplicationDbContext db, IConfiguration confi
                 var lim = limites.GetValueOrDefault(c.Id);
                 if (!dsemanas.TryGetValue(c.Id, out var ds))
                     dsemanas[c.Id] = ds = DSemana(semana[c.Id].ToHashSet(), emFeriado.Contains(c.Id), feriados, lim?.Primeiro, lim?.Ultimo);
-                linhas.Add(Linha(c, perm.Inicio, perm.Fim, ds, lim?.Ultimo ?? saida));
+                var linha = Linha(c, perm.Inicio, perm.Fim, ds, lim?.Ultimo ?? saida);
+                linhas.AddRange(matriculas[(d.CirculacaoId, d.Data)].DefaultIfEmpty("").Select(m => linha with { Matricula = m }));
             }
 
             if (calcularCais) linhas = AtribuirCais(linhas, infos);

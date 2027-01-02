@@ -209,9 +209,9 @@ public class OperacaoService(ApplicationDbContext db, IConfiguration config, ICa
 
     public async Task<Dictionary<int, List<string>>> PlanoAsync(DateOnly dia, CancellationToken ct = default) =>
         (await db.PlanoViaturas.AsNoTracking().Where(p => p.Data == dia)
-            .Select(p => new { p.CirculacaoId, p.Matricula, p.Id }).ToListAsync(ct))
+            .Select(p => new { p.CirculacaoId, p.Matricula, p.Desdobramento, p.Id }).ToListAsync(ct))
         .GroupBy(p => p.CirculacaoId)
-        .ToDictionary(g => g.Key, g => g.OrderBy(p => p.Id).Select(p => p.Matricula).ToList());
+        .ToDictionary(g => g.Key, g => g.OrderBy(p => p.Desdobramento).ThenBy(p => p.Id).Select(p => p.Matricula).ToList());
 
     // ───────────────────────────── Frota ─────────────────────────────
 
@@ -292,7 +292,9 @@ public class OperacaoService(ApplicationDbContext db, IConfiguration config, ICa
             return "A circulação não se realiza neste dia.";
         if (await db.PlanoViaturas.AnyAsync(p => p.Data == dia && p.CirculacaoId == circulacaoId && p.Matricula == m, ct))
             return null;
-        db.PlanoViaturas.Add(new PlanoViatura { Data = dia, CirculacaoId = circulacaoId, Matricula = m, CriadoPor = utilizador.UserName });
+        var desdobramento = await db.PlanoViaturas.AnyAsync(p => p.Data == dia && p.CirculacaoId == circulacaoId, ct);
+        db.PlanoViaturas.Add(new PlanoViatura { Data = dia, CirculacaoId = circulacaoId, Matricula = m, Desdobramento = desdobramento,
+            Origem = OrigemMatricula.Simulacao, CriadoPor = utilizador.UserName });
         await db.SaveChangesAsync(ct);
         return null;
     }
@@ -300,13 +302,29 @@ public class OperacaoService(ApplicationDbContext db, IConfiguration config, ICa
     public Task<int> RemoverMatriculaAsync(DateOnly dia, int circulacaoId, string matricula, CancellationToken ct = default)
     {
         var m = Matriculas.Normalizar(matricula);
-        return db.PlanoViaturas.Where(p => p.Data == dia && p.CirculacaoId == circulacaoId && p.Matricula == m).ExecuteDeleteAsync(ct);
+        return ApagarAsync(db.PlanoViaturas.Where(p => p.Data == dia && p.CirculacaoId == circulacaoId && p.Matricula == m), ct);
     }
 
     public Task<int> LimparPlanoAsync(DateOnly dia, CancellationToken ct = default)
     {
         CaisRecalculados.TryRemove(dia, out _);
-        return db.PlanoViaturas.Where(p => p.Data == dia).ExecuteDeleteAsync(ct);
+        return ApagarAsync(db.PlanoViaturas.Where(p => p.Data == dia), ct);
+    }
+
+    /// <summary>Apaga matrículas a partir da simulação; as que foram indicadas pelos operadores ficam no registo.</summary>
+    private async Task<int> ApagarAsync(IQueryable<PlanoViatura> viaturas, CancellationToken ct)
+    {
+        var lista = await viaturas.Include(p => p.Circulacao).IgnoreQueryFilters().ToListAsync(ct);
+        foreach (var p in lista.Where(p => p.Origem != OrigemMatricula.Simulacao))
+            db.MatriculaRegistos.Add(new MatriculaRegisto
+            {
+                Data = p.Data, CirculacaoId = p.CirculacaoId, ViagemId = p.Circulacao!.ViagemId, OperadorId = p.Circulacao.OperadorId,
+                Acao = AcaoMatricula.Removida, Matricula = p.Matricula, Desdobramento = p.Desdobramento, Origem = OrigemMatricula.Simulacao,
+                Utilizador = utilizador.UserName, EnderecoIp = utilizador.IpAddress
+            });
+        db.PlanoViaturas.RemoveRange(lista);
+        await db.SaveChangesAsync(ct);
+        return lista.Count;
     }
 
     /// <summary>
@@ -384,17 +402,18 @@ public class OperacaoService(ApplicationDbContext db, IConfiguration config, ICa
             }
             else matricula = NovaViatura(s.OperadorId, s.Inicio);
 
-            Adicionar(s, matricula);
+            Adicionar(s, matricula, false);
             if (s.Chega && aleatorio.NextDouble() < 0.03)
             {
                 var segunda = NovaViatura(s.OperadorId, s.Inicio);
-                if (segunda != matricula) { Adicionar(s, segunda); desdobramentos++; }
+                if (segunda != matricula) { Adicionar(s, segunda, true); desdobramentos++; }
             }
         }
 
-        void Adicionar(ServicoDia s, string matricula)
+        void Adicionar(ServicoDia s, string matricula, bool desdobramento)
         {
-            db.PlanoViaturas.Add(new PlanoViatura { Data = dia, CirculacaoId = s.CirculacaoId, Matricula = matricula, CriadoPor = utilizador.UserName });
+            db.PlanoViaturas.Add(new PlanoViatura { Data = dia, CirculacaoId = s.CirculacaoId, Matricula = matricula, Desdobramento = desdobramento,
+                Origem = OrigemMatricula.Simulacao, CriadoPor = utilizador.UserName });
             atribuicoes++;
             Registar(matricula, s);
         }

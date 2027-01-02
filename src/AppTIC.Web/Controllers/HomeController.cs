@@ -54,6 +54,12 @@ public class HomeController(ApplicationDbContext db, OcupacaoTerminal ocupacao) 
         });
     }
 
+    /// <summary>Visão geral do plano de operação de um ano (por omissão o atual) face aos dois anteriores. 204 se não houver planos em vigor.</summary>
+    [HttpGet, Authorize(Roles = Roles.Admin)]
+    [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
+    public async Task<IActionResult> VisaoGeralPlano(int? ano, [FromServices] IndicadoresPlano indicadores, CancellationToken ct) =>
+        await indicadores.VisaoGeralAsync(ano, ct) is { } r ? Json(r) : NoContent();
+
     /// <summary>Painel de informação ao público do dia: horário registado e, na FlixBus, tempo real (quando disponível).</summary>
     [HttpGet, Authorize(Roles = Roles.Admin)]
     [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]

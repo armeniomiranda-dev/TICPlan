@@ -1,12 +1,12 @@
 @{
     ViewData["Title"] = "Chegadas e partidas";
-    var operadores = (List<LookupItem>)ViewBag.Operadores;
-    var legenda = (List<AppTIC.Web.Controllers.CalendarioController.OperadorCor>)ViewBag.Legenda;
+    var titulares = (List<LookupItem>)ViewBag.Titulares;
+    var legenda = (List<AppTIC.Web.Controllers.CalendarioController.TitularCor>)ViewBag.Legenda;
 }
 <div class="page-header">
     <h1>Calendário de chegadas e partidas no TIC</h1>
     <div style="min-width: 260px">
-        <ejs-dropdownlist id="filtroOperador" dataSource="@operadores" placeholder="Todos os operadores" showClearButton="true"
+        <ejs-dropdownlist id="filtroTitular" dataSource="@titulares" placeholder="Todos os grupos e operadores" showClearButton="true"
                           allowFiltering="true" filterType="Contains" change="filtrar">
             <e-dropdownlist-fields text="Text" value="Value"></e-dropdownlist-fields>
         </ejs-dropdownlist>
@@ -48,7 +48,7 @@
     <script src="~/lib/fullcalendar/index.global.min.js"></script>
     <script src="~/lib/fullcalendar/locales/pt.global.min.js"></script>
     <script>
-        let calendar, operadorId = null;
+        let calendar, titularId = null;
         const vista = (() => { try { return localStorage.getItem('calendarioVista'); } catch { return null; } })();
 
         document.addEventListener('DOMContentLoaded', function () {
@@ -72,7 +72,7 @@
                     const tipos = (document.getElementById('verChegadas').checked ? 'C' : '') + (document.getElementById('verPartidas').checked ? 'P' : '');
                     if (!tipos) { success([]); return; }
                     const q = new URLSearchParams({ start: info.startStr.substring(0, 10), end: info.endStr.substring(0, 10), tipos });
-                    if (operadorId) q.set('operadorId', operadorId);
+                    if (titularId) q.set('titularId', titularId);
                     fetch('@Url.Action("Eventos")?' + q).then(r => r.json()).then(success).catch(failure);
                 },
                 eventDidMount: function (info) {
@@ -98,7 +98,7 @@
         });
 
         function filtrar(args) {
-            if (args && 'value' in args) operadorId = args.value;
+            if (args && 'value' in args) titularId = args.value;
             calendar.refetchEvents();
         }
     </script>

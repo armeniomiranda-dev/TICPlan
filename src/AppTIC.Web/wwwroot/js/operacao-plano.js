@@ -28,11 +28,11 @@
             const r = await opTic.get(`${raiz.dataset.envio}?data=${envioDia}`);
             const ops = r.operadores;
             const total = ops.reduce((t, o) => t + o.servicos, 0), com = ops.reduce((t, o) => t + o.comMatricula, 0), pelo = ops.reduce((t, o) => t + o.peloOperador, 0);
-            const prazo = new Date(r.prazo);
-            el('op-envio-resumo').textContent = `${com}/${total} serviços com matrícula (${pelo} enviados pelo operador) · prazo ${prazo.toLocaleDateString('pt-PT')} ${r.prazo.slice(11)}` + (r.terminou ? ' (terminou)' : '');
+            const foraDePrazo = ops.reduce((n, o) => n + o.foraDePrazo, 0);
+            el('op-envio-resumo').textContent = `${com}/${total} serviços com matrícula (${pelo} enviados pelo operador) · prazo: ${r.antecedencia} min antes de cada entrada` + (foraDePrazo ? ` (${foraDePrazo} sem matrícula e fora de prazo)` : '');
             el('op-envio-tabela').replaceChildren(criar('table', { class: 'table table-sm mb-0 w-auto' },
                 criar('thead', {}, criar('tr', {}, ['Operador', 'Serviços', 'Com matrícula', 'Enviados pelo operador', 'Última alteração'].map(t => criar('th', { scope: 'col' }, t)))),
-                criar('tbody', {}, ops.map(o => criar('tr', { class: o.comMatricula < o.servicos ? (r.terminou ? 'table-danger' : 'table-warning') : '' },
+                criar('tbody', {}, ops.map(o => criar('tr', { class: o.comMatricula < o.servicos ? (o.foraDePrazo ? 'table-danger' : 'table-warning') : '' },
                     criar('td', {}, o.operador), criar('td', {}, o.servicos),
                     criar('td', {}, `${o.comMatricula}`, o.comMatricula < o.servicos ? criar('span', { class: 'text-danger ms-1' }, `(faltam ${o.servicos - o.comMatricula})`) : null),
                     criar('td', {}, o.peloOperador ? `${o.peloOperador}` : criar('span', { class: 'text-body-secondary' }, 'nenhum (simulado ou do TIC)')),

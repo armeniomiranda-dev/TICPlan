@@ -111,9 +111,14 @@
                             {
                                 <li class="nav-item"><a class="nav-link @Active("Registos")" asp-controller="Registos" asp-action="Index"><i class="bi bi-journal-text"></i> Registos</a></li>
                                 <li class="nav-item"><a class="nav-link @Active("Admin")" asp-controller="Admin" asp-action="Utilizadores"><i class="bi bi-people"></i> Utilizadores</a></li>
+                                <li class="nav-item"><a class="nav-link @Active("ApiClientes")" asp-controller="ApiClientes" asp-action="Index"><i class="bi bi-key"></i> API</a></li>
                             }
                         </ul>
                         <ul class="navbar-nav">
+                            @if (isAdmin)
+                            {
+                                <li class="nav-item">@await Component.InvokeAsync("SinoAlertas")</li>
+                            }
                             <li class="nav-item dropdown">
                                 <a class="nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">
                                     <i class="bi bi-person-circle"></i> @User.Identity!.Name
@@ -136,6 +141,14 @@
             </div>
         </nav>
     </header>
+    @* Bloqueia a página enquanto carrega: appTic.carregar e data-carregar (site.js). Só aparece com JavaScript, que também o tira. *@
+    <div id="carregamento" class="carregamento" role="status" aria-live="assertive" tabindex="-1" hidden>
+        <div class="carregamento-caixa"><span class="spinner-border text-primary" aria-hidden="true"></span><span>A carregar… aguarde.</span></div>
+    </div>
+    @if (ViewData["Carregamento"] is true)
+    {
+        <script>document.getElementById('carregamento').hidden = false;</script>
+    }
     <div class="container-fluid px-4">
         <main role="main" class="pb-4">
             @if (TempData["Ok"] is string ok)

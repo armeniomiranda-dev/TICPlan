@@ -42,6 +42,22 @@
     </div>
 }
 
+@if (ViewBag.Problema is AppTIC.Web.Services.ProblemaCirculacao problema)
+{
+    <div class="alert alert-warning py-2 small d-flex align-items-center gap-2">
+        <i class="bi bi-exclamation-triangle"></i>
+        <span>A tratar: <strong>@problema.DisplayName()</strong> (@Model.Count circulação(ões) em causa).</span>
+        @if (ViewBag.Plano is AppTIC.Web.Models.Domain.PlanoOperacao planoProblema)
+        {
+            <a asp-action="Index" asp-route-planoId="@planoProblema.Id" class="ms-auto">Todas as circulações do plano</a>
+        }
+        else if (ViewBag.AnoPlano is int anoProblema)
+        {
+            <a asp-action="Index" asp-route-anoPlano="@anoProblema" class="ms-auto">Todas as circulações do plano geral</a>
+        }
+    </div>
+}
+
 @if (isAdmin)
 {
     <partial name="_GridActions" model="@("Circulacoes")" />

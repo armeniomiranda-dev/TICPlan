@@ -31,12 +31,12 @@
             {
                 <div class="form-check">
                     <input class="form-check-input" type="radio" name="modo" id="modoSel" value="@ModoPlano.ImportarNoSelecionado"
-                           checked="@(!substituir)" onchange="this.form.submit()" />
+                           checked="@(!substituir)" onchange="this.form.requestSubmit()" />
                     <label class="form-check-label" for="modoSel">Importar para os planos em vigor</label>
                 </div>
                 <div class="form-check mb-2">
                     <input class="form-check-input" type="radio" name="modo" id="modoSub" value="@ModoPlano.Substituir"
-                           checked="@substituir" onchange="this.form.submit()" />
+                           checked="@substituir" onchange="this.form.requestSubmit()" />
                     <label class="form-check-label" for="modoSub">Substituir os planos em vigor por planos novos</label>
                 </div>
             }

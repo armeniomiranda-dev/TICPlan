@@ -88,6 +88,16 @@ public class PlanosOperacaoController(ApplicationDbContext db, PlanoOperacaoServ
         return View(resumo);
     }
 
+    /// <summary>Indicadores do plano (dashboard dos detalhes), pedidos à parte para a página não esperar pelo cálculo.</summary>
+    [HttpGet, ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
+    public async Task<IActionResult> Indicadores(int id, [FromServices] IndicadoresPlano indicadores, CancellationToken ct) =>
+        await indicadores.CalcularAsync(id, ct) is { } r ? Json(r) : NotFound();
+
+    /// <summary>Os mesmos indicadores para o plano geral do ano (todos os planos em vigor).</summary>
+    [HttpGet, ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
+    public async Task<IActionResult> IndicadoresGerais(int ano, [FromServices] IndicadoresPlano indicadores, CancellationToken ct) =>
+        await indicadores.CalcularGeralAsync(ano, ct) is { } r ? Json(r) : NotFound();
+
     /// <summary>Escolher o que apagar: o plano completo ou só horários, percursos e/ou calendários. Vai tudo para o caixote de lixo.</summary>
     [HttpGet]
     public async Task<IActionResult> Apagar(int id, CancellationToken ct)
@@ -137,6 +147,26 @@ public class PlanosOperacaoController(ApplicationDbContext db, PlanoOperacaoServ
         var estado = await planos.RestaurarAsync(plano, ct);
         TempData["Ok"] = $"Plano {plano.Codigo} restaurado: {estado.DisplayName().ToLowerInvariant()}"
             + (estado == EstadoPlano.Substituido ? $" (o operador/grupo já tem outro plano em vigor em {plano.Ano})." : ".");
+        return RedirectToAction(nameof(Details), new { id });
+    }
+
+    /// <summary>Repõe em vigor um plano substituído: troca com o plano que está em vigor, que vai para o caixote de lixo.</summary>
+    [HttpPost, ValidateAntiForgeryToken]
+    public async Task<IActionResult> Repor(int id, CancellationToken ct)
+    {
+        var plano = await db.PlanosOperacao.FindAsync([id], ct);
+        if (plano is null) return NotFound();
+        try
+        {
+            var (trocado, t) = await planos.ReporEmVigorAsync(plano, ct);
+            TempData["Ok"] = $"Plano {plano.Codigo} reposto em vigor."
+                + (trocado is null ? "" : $" O plano {trocado.Codigo} deixou de estar em vigor e está no caixote de lixo (pode ser reposto).")
+                + (t.Total > 0 ? $" Acompanharam as circulações: {t.Pedidos} pedido(s) pendente(s), {t.Viaturas} viatura(s) planeada(s) e {t.Servicos} serviço(s) registado(s)." : "");
+        }
+        catch (DbUpdateException ex)
+        {
+            TempData["Erro"] = $"Não foi possível repor o plano {plano.Codigo} (nada foi alterado): {ex.GetBaseException().Message}";
+        }
         return RedirectToAction(nameof(Details), new { id });
     }
 

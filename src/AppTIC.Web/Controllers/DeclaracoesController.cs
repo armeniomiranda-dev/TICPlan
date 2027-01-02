@@ -62,34 +62,45 @@ public class DeclaracoesController(ApplicationDbContext db, ICurrentUser current
     }
 
     /// <summary>Circulações das declarações de um ano: as atuais e, nas renovadas, as que tinham à data da renovação.</summary>
-    private async Task<List<DeclaracaoAnoCirculacaoRow>> MembrosAsync(int ano, int? declaracaoId = null)
+    private async Task<List<DeclaracaoAnoCirculacaoRow>> MembrosAsync(int ano)
     {
         // Pares (declaração, circulação): atuais + histórico das renovadas.
-        var pares = await db.Circulacoes.Where(c => c.Declaracao!.Ano == ano && (declaracaoId == null || c.DeclaracaoId == declaracaoId))
+        var pares = await db.Circulacoes.Where(c => c.Declaracao!.Ano == ano)
             .Select(c => new { DeclaracaoId = c.DeclaracaoId!.Value, CirculacaoId = c.Id })
-            .Concat(db.DeclaracaoCirculacoes.Where(h => h.Declaracao!.Ano == ano && (declaracaoId == null || h.DeclaracaoId == declaracaoId))
+            .Concat(db.DeclaracaoCirculacoes.Where(h => h.Declaracao!.Ano == ano)
                 .Select(h => new { h.DeclaracaoId, h.CirculacaoId }))
             .ToListAsync();
         var ids = pares.Select(p => p.CirculacaoId).Distinct().ToList();
+        var hoje = DateTime.Today.Year;
         var circulacoes = await db.Circulacoes.Where(c => ids.Contains(c.Id))
             .Select(c => new
             {
-                c.Id, c.ViagemId, c.IdTic, Operador = c.Operador!.Abreviatura ?? c.Operador.Designacao, c.LinhaId, c.DesignacaoLinha,
+                c.Id, Ano = c.PlanoOperacao != null ? c.PlanoOperacao.Ano : (int?)null, c.OperadorId, c.ViagemId, c.IdTic, Operador = c.Operador!.Abreviatura ?? c.Operador.Designacao, c.LinhaId, c.DesignacaoLinha,
                 Origem = c.Origem != null ? c.Origem.Nome : null, Destino = c.Destino != null ? c.Destino.Nome : null, c.Chegada, c.Partida
             }).ToDictionaryAsync(c => c.Id);
-        var lista = pares.Where(p => circulacoes.ContainsKey(p.CirculacaoId)).Select(p =>
+        var limites = new Dictionary<int, (DateOnly Primeiro, DateOnly Ultimo)>();
+        var encerradas = (await db.Declaracoes.Where(d => d.Ano == ano && d.Renovacao != null).Select(d => d.Id).ToListAsync()).ToHashSet();
+        foreach (var encerrada in new[] { false, true })
         {
-            var x = circulacoes[p.CirculacaoId];
+            // Uma circulação está em vigor numa só declaração; nas encerradas conta só o ano da declaração.
+            var doEstado = pares.Where(p => encerradas.Contains(p.DeclaracaoId) == encerrada).Select(p => p.CirculacaoId).Distinct().ToList();
+            var (inicio, fim) = DeclaracaoRegras.Janela(ano, encerrada);
+            foreach (var x in await db.CirculacaoDias.Where(d => doEstado.Contains(d.CirculacaoId) && d.Data >= inicio && d.Data <= fim)
+                         .GroupBy(d => d.CirculacaoId).Select(g => new { g.Key, Primeiro = g.Min(d => d.Data), Ultimo = g.Max(d => d.Data) }).ToListAsync())
+                limites[x.Key] = (x.Primeiro, x.Ultimo);
+        }
+        // O mesmo serviço nos planos de vários anos conta uma vez, com os dados do plano mais próximo do ano atual.
+        return pares.Where(p => circulacoes.ContainsKey(p.CirculacaoId))
+            .GroupBy(p => (p.DeclaracaoId, Servico: DeclaracaoRegras.Servico(circulacoes[p.CirculacaoId].OperadorId, circulacoes[p.CirculacaoId].IdTic, circulacoes[p.CirculacaoId].ViagemId)))
+            .Select(g =>
+        {
+            var x = g.Select(p => circulacoes[p.CirculacaoId]).OrderBy(c => Math.Abs((c.Ano ?? hoje) - hoje)).ThenByDescending(c => c.Id).First();
+            var dias = g.Where(p => limites.ContainsKey(p.CirculacaoId)).Select(p => limites[p.CirculacaoId]).ToList();
+            var p = g.Key;
             return new DeclaracaoAnoCirculacaoRow(p.DeclaracaoId, "", ano, null, "", x.Id, x.ViagemId, x.IdTic, x.Operador, x.LinhaId,
-                x.DesignacaoLinha, x.Origem, x.Destino, x.Chegada?.ToString("HH:mm"), x.Partida?.ToString("HH:mm"), null, null);
+                x.DesignacaoLinha, x.Origem, x.Destino, x.Chegada?.ToString("HH:mm"), x.Partida?.ToString("HH:mm"),
+                dias.Count == 0 ? null : dias.Min(d => d.Primeiro).ToDateTime(TimeOnly.MinValue), dias.Count == 0 ? null : dias.Max(d => d.Ultimo).ToDateTime(TimeOnly.MinValue));
         }).ToList();
-        // Primeiro e último dia de cada circulação dentro do ano.
-        var (inicio, fim) = (new DateOnly(ano, 1, 1), new DateOnly(ano, 12, 31));
-        var limites = await db.CirculacaoDias.Where(d => ids.Contains(d.CirculacaoId) && d.Data >= inicio && d.Data <= fim)
-            .GroupBy(d => d.CirculacaoId).Select(g => new { g.Key, Primeiro = g.Min(d => d.Data), Ultimo = g.Max(d => d.Data) })
-            .ToDictionaryAsync(x => x.Key);
-        return lista.Select(l => limites.TryGetValue(l.CirculacaoId, out var x)
-            ? l with { Primeiro = x.Primeiro.ToDateTime(TimeOnly.MinValue), Ultimo = x.Ultimo.ToDateTime(TimeOnly.MinValue) } : l).ToList();
     }
 
     public async Task<IActionResult> Details(int id)
@@ -98,13 +109,39 @@ public class DeclaracoesController(ApplicationDbContext db, ICurrentUser current
             .Include(x => x.Versoes.OrderByDescending(v => v.Data).ThenByDescending(v => v.Versao))
             .FirstOrDefaultAsync(x => x.Id == id);
         if (d is null) return NotFound();
-        ViewBag.Circulacoes = (await MembrosAsync(d.Ano, d.Id)).OrderBy(c => c.Partida ?? c.Chegada).ToList();
+        ViewBag.Circulacoes = await ServicosAsync(d);
         if (currentUser.IsAdmin)
         {
             ViewBag.Operadores = await OperadoresLookup();
             ViewBag.CirculacoesOperador = await CirculacoesDoOperadorAsync(d.OperadorId, d.Id);
         }
         return View(d);
+    }
+
+    /// <summary>Circulações da declaração (uma por serviço, juntando os planos dos vários anos) com os horários e os períodos de cada um.</summary>
+    private async Task<List<DeclaracaoServico>> ServicosAsync(Declaracao d)
+    {
+        var (inicio, fim) = DeclaracaoRegras.Janela(d.Ano, d.Renovacao is not null);
+        var lista = await db.Circulacoes.AsNoTracking().AsSplitQuery()
+            .Where(c => c.DeclaracaoId == d.Id || db.DeclaracaoCirculacoes.Any(h => h.DeclaracaoId == d.Id && h.CirculacaoId == c.Id))
+            .Include(c => c.Operador).Include(c => c.PlanoOperacao).Include(c => c.Horarios).ThenInclude(h => h.Percurso).ThenInclude(p => p.Paragem).ToListAsync();
+        var ids = lista.Select(c => c.Id).ToList();
+        var dias = (await db.CirculacaoDias.Where(x => ids.Contains(x.CirculacaoId) && x.Data >= inicio && x.Data <= fim)
+            .Select(x => new { x.CirculacaoId, x.Data, x.HorarioId }).ToListAsync()).ToLookup(x => x.CirculacaoId, x => (x.Data, x.HorarioId));
+        var hoje = DateTime.Today.Year;
+        return lista.GroupBy(c => DeclaracaoRegras.Servico(c.OperadorId, c.IdTic, c.ViagemId)).Select(g =>
+        {
+            var c = g.OrderBy(x => Math.Abs((x.PlanoOperacao?.Ano ?? hoje) - hoje)).ThenByDescending(x => x.Id).First();
+            var horarios = g.SelectMany(x =>
+            {
+                var periodos = DeclaracaoRegras.Periodos(dias[x.Id]);
+                // Sem dias no período da declaração, só interessam os horários dos planos desse período.
+                return x.Horarios.Where(h => periodos.ContainsKey(h.Id) || x.PlanoOperacao is null || (x.PlanoOperacao.Ano >= inicio.Year && x.PlanoOperacao.Ano <= fim.Year))
+                    .Select(h => new DeclaracaoHorario(h.Chegada, h.Partida, h.Calculada, h.TripId,
+                        h.Percurso.OrderBy(p => p.Sequencia).Select(p => p.Paragem!.Nome).ToList(), periodos.GetValueOrDefault(h.Id) ?? [], dias[x.Id].Count(y => y.HorarioId == h.Id), x.PlanoOperacao?.Ano));
+            }).OrderBy(h => h.Periodos.Count > 0 ? h.Periodos[0].De : DateOnly.MaxValue).ThenBy(h => h.Partida ?? h.Chegada).ToList();
+            return new DeclaracaoServico(c.Id, c.ViagemId, c.IdTic, c.Operador!.Abreviatura ?? c.Operador.Designacao, c.LinhaId, c.DesignacaoLinha, horarios);
+        }).OrderBy(s => s.Horarios.Select(h => h.Partida ?? h.Chegada).FirstOrDefault()).ThenBy(s => s.IdTic ?? s.ViagemId).ToList();
     }
 
     /// <summary>Circulações do operador (ou dos operadores do grupo) para a lista de associação ao criar uma declaração.</summary>
@@ -123,9 +160,11 @@ public class DeclaracoesController(ApplicationDbContext db, ICurrentUser current
         if (excluirDeclaracaoId is { } ex) q = q.Where(c => c.DeclaracaoId != ex);
         var lista = await q.Select(c => new
         {
-            c.Id, c.ViagemId, c.IdTic, c.LinhaId, c.DesignacaoLinha, c.Chegada, c.Partida, c.IdDcp,
+            c.Id, c.OperadorId, c.ViagemId, c.IdTic, c.LinhaId, c.DesignacaoLinha, c.Chegada, c.Partida, c.IdDcp,
             Operador = c.Operador!.Abreviatura ?? c.Operador.Designacao
         }).ToListAsync();
+        // O mesmo serviço nos planos de vários anos aparece uma vez (o mais recente): associam-se todos.
+        lista = lista.GroupBy(c => (DeclaracaoRegras.Servico(c.OperadorId, c.IdTic, c.ViagemId), c.IdDcp)).Select(g => g.MaxBy(c => c.Id)!).ToList();
         var variosOperadores = lista.Select(c => c.Operador).Distinct().Count() > 1;
         return lista.OrderBy(c => c.IdDcp is null ? 0 : 1).ThenBy(c => c.IdTic ?? c.ViagemId)
             .Select(c =>
@@ -196,6 +235,14 @@ public class DeclaracoesController(ApplicationDbContext db, ICurrentUser current
         return RedirectToAction(nameof(Details), new { id = d.Id });
     }
 
+    /// <summary>A circulação e o mesmo serviço nos planos dos outros anos.</summary>
+    private async Task<List<Circulacao>> MesmoServicoAsync(Circulacao c)
+    {
+        var tic = string.IsNullOrEmpty(c.IdTic) ? null : c.IdTic;
+        return await db.Circulacoes.Where(x => x.Id == c.Id || (x.OperadorId == c.OperadorId && x.PlanoOperacaoId != c.PlanoOperacaoId
+            && (tic != null ? x.IdTic == tic : (x.IdTic == null || x.IdTic == "") && x.ViagemId == c.ViagemId))).ToListAsync();
+    }
+
     /// <summary>
     /// Associa à declaração as circulações indicadas (ID de viagem ou ID TIC, separados por vírgula, espaço ou linha).
     /// Uma circulação que estava noutra declaração passa para esta.
@@ -212,9 +259,10 @@ public class DeclaracoesController(ApplicationDbContext db, ICurrentUser current
         async Task Associar(Circulacao c)
         {
             if (c.DeclaracaoId == d.Id) return;
-            var anterior = c.IdDcp;
-            c.DeclaracaoId = d.Id;
-            c.IdDcp = d.Codigo;
+            var (anterior, anteriorId) = (c.IdDcp, c.DeclaracaoId);
+            // A declaração vale para vários anos: o mesmo serviço nos outros planos acompanha, se não estiver noutra declaração.
+            foreach (var x in (await MesmoServicoAsync(c)).Where(x => x.Id == c.Id || x.DeclaracaoId is null || x.DeclaracaoId == anteriorId))
+                (x.DeclaracaoId, x.IdDcp) = (d.Id, d.Codigo);
             associadas.Add(c.ViagemId);
             await log.LogAsync(CategoriaRegisto.Dados, "Declaração",
                 $"Circulação {c.ViagemId} associada à declaração {d.Codigo}" + (anterior is null ? "." : $" (antes {anterior})."), ownerId: c.OwnerId);
@@ -232,6 +280,8 @@ public class DeclaracoesController(ApplicationDbContext db, ICurrentUser current
         {
             var porTic = candidatas.Where(c => c.IdTic == codigo).ToList();
             var encontradas = porTic.Count > 0 ? porTic : candidatas.Where(c => c.ViagemId == codigo).ToList();
+            // O mesmo serviço nos planos de vários anos não é ambíguo: associam-se todos.
+            encontradas = encontradas.DistinctBy(c => DeclaracaoRegras.Servico(c.OperadorId, c.IdTic, c.ViagemId)).ToList();
             if (encontradas.Count != 1)
             {
                 erros.Add(encontradas.Count == 0 ? $"\"{codigo}\" não encontrada." : $"\"{codigo}\" é ambíguo ({encontradas.Count} circulações): use o ID TIC.");
@@ -295,8 +345,7 @@ public class DeclaracoesController(ApplicationDbContext db, ICurrentUser current
         if (await EncerradaAsync(id)) return RedirectToAction(nameof(Details), new { id });
         var c = await db.Circulacoes.FirstOrDefaultAsync(x => x.Id == circulacaoId && x.DeclaracaoId == id);
         if (c is null) return NotFound();
-        c.DeclaracaoId = null;
-        c.IdDcp = null;
+        foreach (var x in (await MesmoServicoAsync(c)).Where(x => x.DeclaracaoId == id)) (x.DeclaracaoId, x.IdDcp) = (null, null);
         await db.SaveChangesAsync();
         await log.LogAsync(CategoriaRegisto.Dados, "Declaração", $"Circulação {c.ViagemId} retirada da declaração #{id}.", NivelRegisto.Aviso, ownerId: c.OwnerId);
         TempData["Ok"] = $"Circulação {c.ViagemId} retirada da declaração.";

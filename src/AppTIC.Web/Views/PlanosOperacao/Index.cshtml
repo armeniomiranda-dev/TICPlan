@@ -1,4 +1,5 @@
 @model List<PlanoResumo>
+@inject Microsoft.Extensions.Options.IOptions<GtfsOptions> Gtfs
 @{
     ViewData["Title"] = "Planos de operação";
     var noLixo = (int)ViewBag.NoLixo;
@@ -14,7 +15,14 @@
     <div class="d-flex gap-2 flex-wrap">
         <a class="btn btn-primary" asp-action="Gerar" asp-route-ano="@anoFiltro"><i class="bi bi-journal-plus"></i> Gerar plano</a>
         <a class="btn btn-outline-primary" asp-controller="Importacoes" asp-action="Excel"><i class="bi bi-file-earmark-spreadsheet"></i> Importar do Excel</a>
-        <a class="btn btn-outline-primary" asp-controller="GtfsFeeds" asp-action="Index"><i class="bi bi-file-earmark-zip"></i> Importar do GTFS</a>
+        @if (Gtfs.Value.ImportarCirculacoes)
+        {
+            <a class="btn btn-outline-primary" asp-controller="GtfsFeeds" asp-action="Index"><i class="bi bi-file-earmark-zip"></i> Importar do GTFS</a>
+        }
+        else
+        {
+            <button type="button" class="btn btn-outline-primary" disabled title="Desativado: o GTFS só serve para cruzar com as circulações e o tempo real."><i class="bi bi-file-earmark-zip"></i> Importar do GTFS</button>
+        }
         <a class="btn btn-outline-danger" asp-action="Lixo"><i class="bi bi-trash3"></i> Caixote de lixo (@noLixo)</a>
     </div>
 </div>
@@ -57,7 +65,12 @@
         <div class="card-header d-flex flex-wrap align-items-center gap-3">
             <strong class="fs-6"><i class="bi bi-journal-bookmark"></i> Plano geral @grupoAno.Key</strong>
             <span class="small text-muted">@emVigor.Count plano(s) em vigor · <strong>@g.Circulacoes.ToString("N0")</strong> circulações · @g.Operadores operador(es)</span>
-            <a class="btn btn-sm btn-outline-secondary ms-auto" asp-controller="Circulacoes" asp-action="Index" asp-route-anoPlano="@grupoAno.Key"><i class="bi bi-bus-front"></i> Circulações do plano geral</a>
+            @if (emVigor.Count > 0)
+            {
+                <button type="button" class="btn btn-sm btn-outline-primary ms-auto" data-bs-toggle="collapse" data-bs-target="#indicadores@(grupoAno.Key)"
+                        aria-expanded="@(anoFiltro == grupoAno.Key ? "true" : "false")" aria-controls="indicadores@(grupoAno.Key)"><i class="bi bi-speedometer2"></i> Indicadores</button>
+            }
+            <a class="btn btn-sm btn-outline-secondary @(emVigor.Count > 0 ? "" : "ms-auto")" asp-controller="Circulacoes" asp-action="Index" asp-route-anoPlano="@grupoAno.Key"><i class="bi bi-bus-front"></i> Circulações do plano geral</a>
         </div>
         <table class="table table-sm table-hover mb-0 small align-middle">
             <thead>
@@ -91,6 +104,16 @@
                 }
             </tbody>
         </table>
+        @if (emVigor.Count > 0)
+        {
+            @* Calculados só ao abrir; com um ano escolhido, já aparecem abertos. *@
+            <div class="collapse @(anoFiltro == grupoAno.Key ? "show" : "")" id="indicadores@(grupoAno.Key)">
+                <div class="plano-indicadores border-top p-3" style="background:#f6f7f9" data-geral data-url="@Url.Action("IndicadoresGerais", new { ano = grupoAno.Key })"
+                     data-ano="@grupoAno.Key" data-circulacoes="@Url.Action("Index", "Circulacoes", new { anoPlano = grupoAno.Key })" aria-live="polite">
+                    <div class="text-muted small"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span> A calcular os indicadores…</div>
+                </div>
+            </div>
+        }
     </div>
 }
 @if (Model.Count == 0)
@@ -98,4 +121,8 @@
     <div class="card"><div class="card-body text-muted text-center small">
         Não há planos de operação@(noLixo > 0 ? " fora do caixote de lixo" : ""). Use "Gerar plano", ou importe do GTFS ou do Excel.
     </div></div>
+}
+
+@section Scripts {
+    <script src="~/js/plano-indicadores.js" asp-append-version="true"></script>
 }

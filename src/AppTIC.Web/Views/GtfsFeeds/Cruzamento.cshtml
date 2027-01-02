@@ -1,0 +1,68 @@
+@model List<CruzamentoLinha>
+@{
+    var feed = (GtfsFeed)ViewBag.Feed;
+    var dia = (DateOnly)ViewBag.Dia;
+    var flixbus = (MetodologiaGtfs)ViewBag.Metodologia == MetodologiaGtfs.Flixbus;
+    ViewData["Title"] = $"Cruzamento {feed.Nome}";
+    static string Classe(EstadoCruzamento e) => e switch
+    {
+        EstadoCruzamento.Igual => "bg-success",
+        EstadoCruzamento.HoraDiferente => "bg-warning text-dark",
+        EstadoCruzamento.SemGtfs => "bg-danger",
+        _ => "bg-secondary"
+    };
+    var linhas = Model.Select(l => new
+    {
+        Estado = l.Texto, Classe = Classe(l.Estado), l.Codigo, l.Circulacao?.Operador, Linha = l.Circulacao?.Linha ?? l.Gtfs?.Linha,
+        Chegada = l.Circulacao?.Chegada?.ToString("HH:mm"), Partida = l.Circulacao?.Partida?.ToString("HH:mm"),
+        ChegadaGtfs = l.Gtfs?.Chegada.ToString("HH:mm"), PartidaGtfs = l.Gtfs?.Partida.ToString("HH:mm"),
+        Diferenca = l.DiferencaMinutos, l.Gtfs?.TripId
+    }).ToList();
+}
+<div class="page-header">
+    <h1>Cruzamento com o GTFS <small class="text-muted fs-5">@feed.Nome · @(feed.Operador?.Abreviatura ?? feed.Operador?.Designacao)</small></h1>
+    <a class="btn btn-outline-secondary" asp-action="Details" asp-route-id="@feed.Id">Voltar</a>
+</div>
+
+<form method="get" asp-action="Cruzamento" asp-route-id="@feed.Id" class="d-flex flex-wrap align-items-center gap-2 mb-3">
+    <label for="dia">Dia</label>
+    <input type="date" class="form-control form-control-sm w-auto" id="dia" name="dia" value="@dia.ToString("yyyy-MM-dd")" onchange="this.form.submit()" />
+    @foreach (var g in Model.GroupBy(l => l.Estado).OrderBy(g => g.Key))
+    {
+        <span class="badge @Classe(g.Key)">@g.First().Texto: @g.Count()</span>
+    }
+</form>
+
+<p class="text-muted small">
+    Só as viagens do GTFS filtrado TIC. O código vem do <code>trip_id</code>:
+    @if (flixbus)
+    {
+        <text><code>1000-10-0900032027-PGA#LBO-00</code> → <code>1000TN10</code>.</text>
+    }
+    else
+    {
+        <text><code>101101-00602-8-0</code> → <code>006-02</code>.</text>
+    }
+    A hora é igual quando o <code>departure_time</code> no TIC coincide com a partida ou com a chegada da circulação. Horas de Lisboa.
+</p>
+
+<script id="cruzEstadoTemplate" type="text/x-template">
+    <span class="badge ${Classe}">${Estado}</span>
+</script>
+<ejs-grid id="gridCruzamento" dataSource="@linhas" allowPaging="true" allowSorting="true" allowFiltering="true" allowExcelExport="true"
+          toolbar="@(new List<string> { "Search", "ExcelExport" })" toolbarClick="appTic.gridToolbarClick">
+    <e-grid-filtersettings type="Excel"></e-grid-filtersettings>
+    <e-grid-pagesettings pageSize="25"></e-grid-pagesettings>
+    <e-grid-columns>
+        <e-grid-column field="Estado" headerText="Resultado" template="#cruzEstadoTemplate" width="150"></e-grid-column>
+        <e-grid-column field="Codigo" headerText="Circulação" width="110"></e-grid-column>
+        <e-grid-column field="Operador" headerText="Operador" width="130"></e-grid-column>
+        <e-grid-column field="Linha" headerText="Linha" width="100"></e-grid-column>
+        <e-grid-column field="Chegada" headerText="Chegada" textAlign="Center" width="100"></e-grid-column>
+        <e-grid-column field="Partida" headerText="Partida" textAlign="Center" width="100"></e-grid-column>
+        <e-grid-column field="ChegadaGtfs" headerText="Cheg. GTFS" textAlign="Center" width="110"></e-grid-column>
+        <e-grid-column field="PartidaGtfs" headerText="Part. GTFS" textAlign="Center" width="110"></e-grid-column>
+        <e-grid-column field="Diferenca" headerText="Dif. (min)" textAlign="Right" width="100"></e-grid-column>
+        <e-grid-column field="TripId" headerText="trip_id" width="250"></e-grid-column>
+    </e-grid-columns>
+</ejs-grid>
